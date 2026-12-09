@@ -110,10 +110,10 @@ may call no other contract and rejects by reverting, where `src/LeanSphincs.sol`
 false; so `LeanSphincsProof` is that file's assembly, copied by `script/yul.py`, with another input and a revert
 in the place of each rejection. The tests compare the two on the same signatures.
 
-What that costs today: the contract runs in the EVM, 86,000 gas a verification, against 13,200 for the
-protocol's own verifier of the other parameter set, about 6.5 times. The difference is the EVM, not the scheme:
+What that costs today: the contract runs in the EVM, 92,000 gas a verification, against 13,200 for the
+protocol's own verifier of the other parameter set, about 7 times. The difference is the EVM, not the scheme:
 the protocol prices its verifier at 25.5 gas per Keccak-f permutation, and at that rate this parameter set (829
-permutations) would cost about 21,100. With the 86,000 the validation of a default account is over the 100,000
+permutations) would cost about 21,100. With the 92,000 the validation of a default account is over the 100,000
 gas the public mempool allows (`MAX_VERIFY_GAS`): the transaction is valid, and is not relayed by the public
 mempool. If the EIP's verifier moves to this parameter set, only `LeanSphincsVerifier.frameClaim` changes, in a
 new deployment of that one contract; the account does not.
@@ -137,10 +137,11 @@ under the EIP's rules, and anything a client would do differently from the text.
 ## leanSphincs
 
 `src/LeanSphincs.sol` is `evm/src/LeanSphincs.sol` of github.com/ethereum/lean-sphincs at
-`43aca8f8c6ef488fd64a145f3f58e9a55833702d`, byte for byte: a test checks its SHA-256,
-`48fb924fb3f10990d806cce451a58908f32fcb9cd179ba8b084c0aace871bead`, the one upstream records in `evm/gas.json`.
-It is compiled with upstream's settings (solc 0.8.33, via-IR, 1,000,000 optimizer runs, Cancun). The other
-contracts are compiled for size (200 runs): `foundry.toml` says why and how.
+`7f27d804ceb501b2ccfa5134bb0f1f474f578acf` ("no mstore8, wots returns a flag", one commit after `898685d`), byte
+for byte: a test checks its SHA-256, `14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0`, the one
+that commit records in `evm/gas.json`. Its commit states that every answer is the same as the verifier's before it (`43aca8f`), and the tests
+here pass on both; the reference signer is the same file at both commits. Everything is compiled with upstream's settings (solc
+0.8.33, via-IR, 1,000,000 optimizer runs, Cancun), which make the verifier 11,582 bytes.
 
 The parameter set is `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`: 18-byte hashes, a hypertree of heights
 18 + 5 + 5, FORS 16 x 10, WOTS+C with 36 chains of 16. At the pinned commit the Lean specification
@@ -156,6 +157,7 @@ keep.
     forge test --isolate -vv   # the same, each call a transaction: prints the gas below
     python3 script/kat.py --check   # the reference signatures are what the reference signer gives (2 minutes)
     python3 script/yul.py --check   # the Yul code and its compiled form are what the script writes (needs solc 0.8.33)
+    python3 script/e2e.py           # real user operations on a live chain: see its first lines, and Sepolia below
 
 Clone with `--recurse-submodules` (forge-std v1.15.0, account-abstraction v0.9.0, openzeppelin-contracts v5.5.0).
 
@@ -187,14 +189,16 @@ User operations, measured by `forge test --isolate -vv`: a bundle of one user op
 
 | | gas | calldata |
 |---|---|---|
-| default account, one call | 370,262 | 6,468 bytes, about 95,300 gas of it |
-| default account, made by `initCode`, and one payment | 593,869 | 6,884 bytes, about 98,500 gas of it |
-| account without ECDSA, one payment | 306,624 | 6,372 bytes, about 94,000 gas of it |
+| default account, one call | 368,830 | 6,468 bytes, about 95,300 gas of it |
+| default account, one payment (to a new address) | 378,164 | 6,436 bytes |
+| default account, made by `initCode`, and one payment | 591,507 | 6,884 bytes, about 98,500 gas of it |
+| account without ECDSA, one payment | 305,311 | 6,372 bytes, about 94,000 gas of it |
 
-`validateUserOp` alone, called warm (`forge test -vv`, no `--isolate`): about 96,000 gas with both signers,
-89,900 with leanSphincs alone. Upstream measures the verifier's own call at 84,719 gas at most (`evm/gas.json` at
-the pinned commit, the verifier's address cold; 82,219 warm, measured one commit later on the same file).
-`LeanSphincsProof`, the verifier of PROOF frames, takes 86,000.
+`validateUserOp` alone, called warm (`forge test -vv`, no `--isolate`): about 95,600 gas with both signers,
+89,600 with leanSphincs alone. Upstream measures the verifier's own call at 82,109 gas at most (`evm/gas.json` at
+the pinned commit). `LeanSphincsProof`, the verifier of PROOF frames, takes 92,000: it is the same assembly
+compiled as Yul alone, where the compiler does not inline the chains as it does in the Solidity build (and is
+5,555 bytes for it, against 11,582).
 
 A bundler that estimates the verification gas with a dummy signature will find too little: leanSphincs stops at
 the first check that fails. Set `verificationGasLimit` from the figures above.
@@ -209,25 +213,63 @@ chain, as long as the code is the same, and nothing is deployed twice. `ENTRY_PO
 (default: v0.9, `0x433709009B8330FDa32311DF1C2AFA402eD8D009`); `SECP256K1_VERIFIER` the protocol's ECDSA verifier
 for PROOF frames (default: `0x81a1`, a provisional address in the EIP, read only in frame transactions).
 
-Sepolia now charges several times more for new code than Cancun, and `forge script` (1.5.1) sizes its gas limits
-with Cancun's rules, so its transactions run out of gas there. The node's estimates, on 2026-12-09: 11,482,338 gas
-for `LeanFrameAccount` (6,960 bytes), 9,897,806 for `LeanAccount`, 8,567,930 for `LeanSphincsProof`. Give
-`--gas-estimate-multiplier` enough for those, and no more than the 16,777,216 a transaction may take.
+Sepolia now charges for new code by the byte (EIP-8037: 1,530 gas of state gas a byte), several times what Cancun
+does, and `forge script` (1.5.1) sizes its gas limits with Cancun's rules, so its transactions run out of gas
+there: give `--gas-estimate-multiplier` enough for the node's estimates. Those were, on 2026-12-09:
+
+| | bytes | gas |
+|---|---|---|
+| LeanSphincs | 11,582 | 18,335,961 |
+| LeanFrameAccount | 9,740 | 15,835,736 |
+| LeanAccount | 8,486 | 13,541,693 |
+| LeanSphincsProof | 5,555 | 8,941,914 |
+
+A gas limit above 16,777,216 is allowed: under EIP-8037 that limit of a transaction (EIP-7825) is on its execution
+gas, and what it pays for new state comes on top. The deployment of LeanSphincs on Sepolia used 18,047,162 gas.
 
 ### Sepolia
 
-Of this version, only leanSphincs is deployed: it has not changed. No chain with EIP-8141 has been deployed to.
+This version, deployed on 2026-12-09. The code on chain is the local build's, byte for byte (compared for
+LeanSphincs and LeanSphincsProof; by size for the others). The sources are not verified on an explorer.
 
-| | address | |
+| | address | gas used |
 |---|---|---|
-| LeanSphincs | [`0x04FA426Ffb1c0c99810E087dbc11d67BE7F3363d`](https://sepolia.etherscan.io/address/0x04FA426Ffb1c0c99810E087dbc11d67BE7F3363d) | 2026-12-09, transaction `0x01fac0ef37033080ee95095988d3de2133206e37042dd3b2701182bb623032b0` |
+| LeanSphincs (`7f27d80`) | [`0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e`](https://sepolia.etherscan.io/address/0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e) | 18,047,162 |
+| LeanSphincsProof | [`0x160746835CA2A7e90ce989c79440b67aDF946c13`](https://sepolia.etherscan.io/address/0x160746835CA2A7e90ce989c79440b67aDF946c13) | 8,799,897 |
+| LeanSphincsVerifier | [`0x25b4F714E7109BaEA9Dd4859E925F8B8b23cCC3e`](https://sepolia.etherscan.io/address/0x25b4F714E7109BaEA9Dd4859E925F8B8b23cCC3e) | 2,744,943 |
+| EcdsaVerifier | [`0xBB7eF5d350938c119905E9E445A44a174EcB22e3`](https://sepolia.etherscan.io/address/0xBB7eF5d350938c119905E9E445A44a174EcB22e3) | 2,115,772 |
+| LeanAccount | [`0xDEA484aE9ADee7c328438e3921517a81cEC21d48`](https://sepolia.etherscan.io/address/0xDEA484aE9ADee7c328438e3921517a81cEC21d48) | 13,327,805 |
+| LeanAccountFactory | [`0x73a4066ee4ace5B85cfbC81aEB8B92BA8005F96a`](https://sepolia.etherscan.io/address/0x73a4066ee4ace5B85cfbC81aEB8B92BA8005F96a) | 5,266,887 |
+| LeanFrameAccount | [`0xD7D257266A69C532caB2740008180516D2C03a61`](https://sepolia.etherscan.io/address/0xD7D257266A69C532caB2740008180516D2C03a61) | 15,586,003 |
+| LeanAccountFactory, of LeanFrameAccount | [`0x6364e8A0CCa9e57E2A4969860A709A15744755Ad`](https://sepolia.etherscan.io/address/0x6364e8A0CCa9e57E2A4969860A709A15744755Ad) | 5,266,875 |
 
-The code on chain is the local build's, byte for byte, and it accepts a vector of `test/fixtures/kat.json`. The
-sources are not verified on an explorer.
+**User operations.** [script/e2e.py](script/e2e.py) ran the life of a default account there, three times, with
+the EntryPoint v0.9 and upstream's reference signer. The third account,
+[`0x57204273D6EA635A5F960Acdf46b435393cD6184`](https://sepolia.etherscan.io/address/0x57204273D6EA635A5F960Acdf46b435393cD6184), had its four user operations accepted and included by a
+public bundler (Candide's), each a bundle of one:
 
-The first version of the account (commit `25d6c24`: one leanSphincs key in the code of each account, no ECDSA) has
-its factory at `0xf209626622AD4B7c9f1f9d31D71d6B77a7afE301`
-(`0x5524a1d63ab6ada01c2b1a5910a2a5dab8050406503b179b1e9aa11c9f29d2d7`). No account was made with it.
+| | signatures | transaction | gas of the transaction |
+|---|---|---|---|
+| the account made by `initCode`, and a payment | ECDSA and leanSphincs | `0xdd27d608c6fbab06e02474a9a52a057e94e5d470e4e1e3ef362c56962980d757` | 1,375,637 |
+| a payment | ECDSA and leanSphincs | `0x164f701cd1f7198599aa27c4a5f33f344d92f79acfd457a9f6d1e246e5db30da` | 426,904 |
+| the ECDSA signer removed | ECDSA and leanSphincs | `0xbf7b2ecded01193f0e81e3279620d021c991cf8dc92ddec1a543f07ffd927049` | 550,418 |
+| a payment | leanSphincs alone | `0x34493108e763efbfa0dd8f438e97d448dba1b113d7b681b937653339a83617b0` | 422,808 |
+
+These are Sepolia's prices. A payment there costs what its calldata costs at the floor of 64 gas a byte, and
+nothing more: 426,904 is 15,000 and 64 times the 6,436 bytes of the bundler's `handleOps`, and 422,808 the same
+with 6,372 bytes. The verification, about 96,000 gas, is inside that floor. New storage is charged by the byte
+(EIP-8037): making the account writes its signers, and removing the first signer rewrites the second in its
+place. The bundler asked for 372,409 of `preVerificationGas` for the first operation; removing a signer ran out of
+gas with a `callGasLimit` of 300,000 and passed with 1,000,000.
+The first two accounts (`0x21E3A00dEe163724102F2Ed856Bc3Ae4aE50Ef6F`, `0xafcF06CC7146656603b188beDA386883CdA80C3B`)
+did the same without the plain payment with both signatures; the first operation of the first was sent by a
+direct call of `handleOps`, before the script gave the bundler enough `preVerificationGas`.
+
+No frame transaction has been sent: Sepolia has no EIP-8141.
+
+The first version of the account (commit `25d6c24`: one leanSphincs key in the code of each account, no ECDSA) is
+there too: the verifier of `43aca8f` at `0x04FA426Ffb1c0c99810E087dbc11d67BE7F3363d`, and its factory at
+`0xf209626622AD4B7c9f1f9d31D71d6B77a7afE301`. No account was made with it.
 
 ## License
 

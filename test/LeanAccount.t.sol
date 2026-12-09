@@ -267,6 +267,7 @@ contract LeanAccountTest is Setup {
 
         op.signature = _pack(ecdsa, pq);
         _handle(op);
+        _logGas("handleOps, one payment from a default account", op);
         assertEq(recipient.balance, 1 ether);
     }
 

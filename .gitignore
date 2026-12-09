@@ -8,3 +8,6 @@ __pycache__/
 
 # Secrets
 .env
+
+# The throwaway keys of the test account of script/e2e.py
+script/.e2e*.json
