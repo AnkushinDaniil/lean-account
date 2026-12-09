@@ -92,179 +92,180 @@ contract LeanSphincs {
             }
 
 
-            /// The steps of a chain from position x, the top 4 bits of `d`, to its end `h`: the value at 0x28, the
+            /// The steps of a chain from position x, the top 4 bits of `d`, to its end `h`: the value `v`, the
             /// address at 0x12.
-            function chain(d) -> h {
+            function chain(d, v) -> h {
                 if lt(d, 0xb000000000000000000000000000000000000000000000000000000000000000) {
                     if lt(d, 0x7000000000000000000000000000000000000000000000000000000000000000) {
                         if lt(d, 0x4000000000000000000000000000000000000000000000000000000000000000) {
                             if lt(d, 0x2000000000000000000000000000000000000000000000000000000000000000) {
                                 if lt(d, 0x1000000000000000000000000000000000000000000000000000000000000000) {
-                                    mstore8(0x27, 0) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 1) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 2) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 3) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 4) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                                    mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x0) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x100000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x200000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x300000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x400000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                    mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                                     leave
                                 }
-                                mstore8(0x27, 1) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 2) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 3) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 4) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                                mstore(0x27, 0x100000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x200000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x300000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x400000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                                 leave
                             }
                             if lt(d, 0x3000000000000000000000000000000000000000000000000000000000000000) {
-                                mstore8(0x27, 2) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 3) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 4) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                                mstore(0x27, 0x200000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x300000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x400000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                                 leave
                             }
-                            mstore8(0x27, 3) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 4) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                            mstore(0x27, 0x300000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x400000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                             leave
                         }
                         if lt(d, 0x6000000000000000000000000000000000000000000000000000000000000000) {
                             if lt(d, 0x5000000000000000000000000000000000000000000000000000000000000000) {
-                                mstore8(0x27, 4) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                                mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                                mstore(0x27, 0x400000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                                mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                                 leave
                             }
-                            mstore8(0x27, 5) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                            mstore(0x27, 0x500000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                             leave
                         }
-                        mstore8(0x27, 6) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                        mstore(0x27, 0x600000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                         leave
                     }
                     if lt(d, 0x9000000000000000000000000000000000000000000000000000000000000000) {
                         if lt(d, 0x8000000000000000000000000000000000000000000000000000000000000000) {
-                            mstore8(0x27, 7) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                            mstore(0x27, 0x700000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                             leave
                         }
-                        mstore8(0x27, 8) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                        mstore(0x27, 0x800000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                         leave
                     }
                     if lt(d, 0xa000000000000000000000000000000000000000000000000000000000000000) {
-                        mstore8(0x27, 9) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                        mstore(0x27, 0x900000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                         leave
                     }
-                    mstore8(0x27, 10) mstore(0x28, keccak256(0, 0x3a))
-                    mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                    mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                    mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                    mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                    mstore(0x27, 0xa00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                    mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                    mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                    mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                    mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                     leave
                 }
                 if lt(d, 0xe000000000000000000000000000000000000000000000000000000000000000) {
                     if lt(d, 0xd000000000000000000000000000000000000000000000000000000000000000) {
                         if lt(d, 0xc000000000000000000000000000000000000000000000000000000000000000) {
-                            mstore8(0x27, 11) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                            mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                            mstore(0x27, 0xb00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                            mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                             leave
                         }
-                        mstore8(0x27, 12) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                        mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                        mstore(0x27, 0xc00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                        mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                         leave
                     }
-                    mstore8(0x27, 13) mstore(0x28, keccak256(0, 0x3a))
-                    mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                    mstore(0x27, 0xd00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) v := keccak256(0, 0x3a)
+                    mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                     leave
                 }
                 if lt(d, 0xf000000000000000000000000000000000000000000000000000000000000000) {
-                    mstore8(0x27, 14) h := keccak256(0, 0x3a)
+                    mstore(0x27, 0xe00000000000000000000000000000000000000000000000000000000000000) mstore(0x28, v) h := keccak256(0, 0x3a)
                     leave
                 }
-                h := mload(0x28)
+                h := v
             }
 
-            /// The leaf of the WOTS+C key of address `base` from its signature of `M` at `p`.
-            function wots(M, p, base) -> h {
+            /// The leaf of the WOTS+C key of address `base` from its signature of `M` at `p`, and whether its
+            /// digits sum to 340.
+            function wots(M, p, base) -> h, ok {
                 mstore(0x08, or(base, 0x7000000000000000000000000))
                 mstore(0x28, M)
                 calldatacopy(0x3a, p, 4)
@@ -275,187 +276,151 @@ contract LeanSphincs {
                     let d := shr(112, digits)
                     d := add(and(d, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f), and(shr(4, d), 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f))
                     d := add(and(d, 0xff00ff00ff00ff00ff00ff00ff00ff00ff), and(shr(8, d), 0xff00ff00ff00ff00ff00ff00ff00ff00ff))
-                    if iszero(eq(and(shr(128, mul(d, 0x100010001000100010001000100010001)), 0xffff), 340)) { mstore(0, 0) return(0, 32) }
+                    ok := eq(and(shr(128, mul(d, 0x100010001000100010001000100010001)), 0xffff), 340)
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 4)))
-                    mstore8(0x23, 0)
-                    mstore(0x88, chain(digits))
+                    mstore(0x23, 0x0)
+                    mstore(0x88, chain(digits, calldataload(add(p, 4))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 22)))
-                    mstore8(0x23, 1)
-                    mstore(0x9a, chain(shl(4, digits)))
+                    mstore(0x23, 0x100000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x9a, chain(shl(4, digits), calldataload(add(p, 22))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 40)))
-                    mstore8(0x23, 2)
-                    mstore(0xac, chain(shl(8, digits)))
+                    mstore(0x23, 0x200000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0xac, chain(shl(8, digits), calldataload(add(p, 40))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 58)))
-                    mstore8(0x23, 3)
-                    mstore(0xbe, chain(shl(12, digits)))
+                    mstore(0x23, 0x300000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0xbe, chain(shl(12, digits), calldataload(add(p, 58))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 76)))
-                    mstore8(0x23, 4)
-                    mstore(0xd0, chain(shl(16, digits)))
+                    mstore(0x23, 0x400000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0xd0, chain(shl(16, digits), calldataload(add(p, 76))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 94)))
-                    mstore8(0x23, 5)
-                    mstore(0xe2, chain(shl(20, digits)))
+                    mstore(0x23, 0x500000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0xe2, chain(shl(20, digits), calldataload(add(p, 94))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 112)))
-                    mstore8(0x23, 6)
-                    mstore(0xf4, chain(shl(24, digits)))
+                    mstore(0x23, 0x600000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0xf4, chain(shl(24, digits), calldataload(add(p, 112))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 130)))
-                    mstore8(0x23, 7)
-                    mstore(0x106, chain(shl(28, digits)))
+                    mstore(0x23, 0x700000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x106, chain(shl(28, digits), calldataload(add(p, 130))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 148)))
-                    mstore8(0x23, 8)
-                    mstore(0x118, chain(shl(32, digits)))
+                    mstore(0x23, 0x800000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x118, chain(shl(32, digits), calldataload(add(p, 148))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 166)))
-                    mstore8(0x23, 9)
-                    mstore(0x12a, chain(shl(36, digits)))
+                    mstore(0x23, 0x900000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x12a, chain(shl(36, digits), calldataload(add(p, 166))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 184)))
-                    mstore8(0x23, 10)
-                    mstore(0x13c, chain(shl(40, digits)))
+                    mstore(0x23, 0xa00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x13c, chain(shl(40, digits), calldataload(add(p, 184))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 202)))
-                    mstore8(0x23, 11)
-                    mstore(0x14e, chain(shl(44, digits)))
+                    mstore(0x23, 0xb00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x14e, chain(shl(44, digits), calldataload(add(p, 202))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 220)))
-                    mstore8(0x23, 12)
-                    mstore(0x160, chain(shl(48, digits)))
+                    mstore(0x23, 0xc00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x160, chain(shl(48, digits), calldataload(add(p, 220))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 238)))
-                    mstore8(0x23, 13)
-                    mstore(0x172, chain(shl(52, digits)))
+                    mstore(0x23, 0xd00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x172, chain(shl(52, digits), calldataload(add(p, 238))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 256)))
-                    mstore8(0x23, 14)
-                    mstore(0x184, chain(shl(56, digits)))
+                    mstore(0x23, 0xe00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x184, chain(shl(56, digits), calldataload(add(p, 256))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 274)))
-                    mstore8(0x23, 15)
-                    mstore(0x196, chain(shl(60, digits)))
+                    mstore(0x23, 0xf00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x196, chain(shl(60, digits), calldataload(add(p, 274))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 292)))
-                    mstore8(0x23, 16)
-                    mstore(0x1a8, chain(shl(64, digits)))
+                    mstore(0x23, 0x1000000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x1a8, chain(shl(64, digits), calldataload(add(p, 292))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 310)))
-                    mstore8(0x23, 17)
-                    mstore(0x1ba, chain(shl(68, digits)))
+                    mstore(0x23, 0x1100000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x1ba, chain(shl(68, digits), calldataload(add(p, 310))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 328)))
-                    mstore8(0x23, 18)
-                    mstore(0x1cc, chain(shl(72, digits)))
+                    mstore(0x23, 0x1200000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x1cc, chain(shl(72, digits), calldataload(add(p, 328))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 346)))
-                    mstore8(0x23, 19)
-                    mstore(0x1de, chain(shl(76, digits)))
+                    mstore(0x23, 0x1300000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x1de, chain(shl(76, digits), calldataload(add(p, 346))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 364)))
-                    mstore8(0x23, 20)
-                    mstore(0x1f0, chain(shl(80, digits)))
+                    mstore(0x23, 0x1400000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x1f0, chain(shl(80, digits), calldataload(add(p, 364))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 382)))
-                    mstore8(0x23, 21)
-                    mstore(0x202, chain(shl(84, digits)))
+                    mstore(0x23, 0x1500000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x202, chain(shl(84, digits), calldataload(add(p, 382))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 400)))
-                    mstore8(0x23, 22)
-                    mstore(0x214, chain(shl(88, digits)))
+                    mstore(0x23, 0x1600000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x214, chain(shl(88, digits), calldataload(add(p, 400))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 418)))
-                    mstore8(0x23, 23)
-                    mstore(0x226, chain(shl(92, digits)))
+                    mstore(0x23, 0x1700000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x226, chain(shl(92, digits), calldataload(add(p, 418))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 436)))
-                    mstore8(0x23, 24)
-                    mstore(0x238, chain(shl(96, digits)))
+                    mstore(0x23, 0x1800000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x238, chain(shl(96, digits), calldataload(add(p, 436))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 454)))
-                    mstore8(0x23, 25)
-                    mstore(0x24a, chain(shl(100, digits)))
+                    mstore(0x23, 0x1900000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x24a, chain(shl(100, digits), calldataload(add(p, 454))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 472)))
-                    mstore8(0x23, 26)
-                    mstore(0x25c, chain(shl(104, digits)))
+                    mstore(0x23, 0x1a00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x25c, chain(shl(104, digits), calldataload(add(p, 472))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 490)))
-                    mstore8(0x23, 27)
-                    mstore(0x26e, chain(shl(108, digits)))
+                    mstore(0x23, 0x1b00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x26e, chain(shl(108, digits), calldataload(add(p, 490))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 508)))
-                    mstore8(0x23, 28)
-                    mstore(0x280, chain(shl(112, digits)))
+                    mstore(0x23, 0x1c00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x280, chain(shl(112, digits), calldataload(add(p, 508))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 526)))
-                    mstore8(0x23, 29)
-                    mstore(0x292, chain(shl(116, digits)))
+                    mstore(0x23, 0x1d00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x292, chain(shl(116, digits), calldataload(add(p, 526))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 544)))
-                    mstore8(0x23, 30)
-                    mstore(0x2a4, chain(shl(120, digits)))
+                    mstore(0x23, 0x1e00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2a4, chain(shl(120, digits), calldataload(add(p, 544))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 562)))
-                    mstore8(0x23, 31)
-                    mstore(0x2b6, chain(shl(124, digits)))
+                    mstore(0x23, 0x1f00000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2b6, chain(shl(124, digits), calldataload(add(p, 562))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 580)))
-                    mstore8(0x23, 32)
-                    mstore(0x2c8, chain(shl(128, digits)))
+                    mstore(0x23, 0x2000000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2c8, chain(shl(128, digits), calldataload(add(p, 580))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 598)))
-                    mstore8(0x23, 33)
-                    mstore(0x2da, chain(shl(132, digits)))
+                    mstore(0x23, 0x2100000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2da, chain(shl(132, digits), calldataload(add(p, 598))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 616)))
-                    mstore8(0x23, 34)
-                    mstore(0x2ec, chain(shl(136, digits)))
+                    mstore(0x23, 0x2200000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2ec, chain(shl(136, digits), calldataload(add(p, 616))))
                 }
                 {
-                    mstore(0x28, calldataload(add(p, 634)))
-                    mstore8(0x23, 35)
-                    mstore(0x2fe, chain(shl(140, digits)))
+                    mstore(0x23, 0x2300000000000000000000000000000000000000000000000000000000000000)
+                    mstore(0x2fe, chain(shl(140, digits), calldataload(add(p, 634))))
                 }
 
                 h := keccak256(0x60, 688)
@@ -669,18 +634,21 @@ contract LeanSphincs {
             mstore(0x184, fors(or(0x3800, and(shr(106, d0), 0x3ff)), base, add(p, 2790)))
             mstore(0x196, fors(or(0x3c00, and(shr(96, d0), 0x3ff)), base, add(p, 2988)))
             let h := keccak256(0x60, 328)
-            h := wots(h, add(p, 3186), or(lay, shl(64, leaf)))
-            h := path5(h, leaf, add(p, 3838), or(lay, 0x2000000000000000000000000))
+            let w0, ok0 := wots(h, add(p, 3186), or(lay, shl(64, leaf)))
+            if iszero(ok0) { mstore(0, 0) return(0, 32) }
+            h := path5(w0, leaf, add(p, 3838), or(lay, 0x2000000000000000000000000))
             leaf := and(tree, 0x1f)
             tree := shr(5, tree)
             lay := or(or(tail, 0x1000000000000000000000000000000000000000000), shl(104, tree))
-            h := wots(h, add(p, 3928), or(lay, shl(64, leaf)))
-            h := path5(h, leaf, add(p, 4580), or(lay, 0x2000000000000000000000000))
+            let w1, ok1 := wots(h, add(p, 3928), or(lay, shl(64, leaf)))
+            if iszero(ok1) { mstore(0, 0) return(0, 32) }
+            h := path5(w1, leaf, add(p, 4580), or(lay, 0x2000000000000000000000000))
             leaf := and(tree, 0x3ffff)
             tree := shr(18, tree)
             lay := or(or(tail, 0x2000000000000000000000000000000000000000000), shl(104, tree))
-            h := wots(h, add(p, 4670), or(lay, shl(64, leaf)))
-            h := path18(h, leaf, add(p, 5322), or(lay, 0x2000000000000000000000000))
+            let w2, ok2 := wots(h, add(p, 4670), or(lay, shl(64, leaf)))
+            if iszero(ok2) { mstore(0, 0) return(0, 32) }
+            h := path18(w2, leaf, add(p, 5322), or(lay, 0x2000000000000000000000000))
             mstore(0, and(eq(and(h, 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000), root), iszero(or(shl(144, P), shl(32, m1)))))
             return(0, 32)
         }

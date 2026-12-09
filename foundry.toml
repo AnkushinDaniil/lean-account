@@ -8,21 +8,15 @@ solc = "0.8.33"
 evm_version = "cancun"
 via_ir = true
 optimizer = true
-# The contracts are compiled for size (200 runs): on a chain that prices new code as Sepolia does, LeanFrameAccount
-# at 1,000,000 runs takes 15.8M gas to deploy, of the 16.7M a transaction may use. src/LeanSphincs.sol alone keeps
-# the settings it has upstream (ethereum/lean-sphincs, evm/foundry.toml), 1,000,000 runs, which are those of its
-# measured gas. A restriction on a file binds every file that imports it, so nothing here imports
-# src/LeanSphincs.sol: the tests and the deployment script take its compiled code (deployCode, vm.getCode).
-optimizer_runs = 200
-additional_compiler_profiles = [{ name = "verifier", optimizer_runs = 1000000 }]
-compilation_restrictions = [{ paths = "src/LeanSphincs.sol", optimizer_runs = 1000000 }]
+# The settings of the verifier upstream (ethereum/lean-sphincs, evm/foundry.toml), for every contract: each is
+# deployed once (an account is a 45-byte proxy to LeanAccount or LeanFrameAccount), and runs at every operation.
+optimizer_runs = 1000000
 # The test signer hashes about 100,000 times per signature.
 gas_limit = "18446744073709551615"
 memory_limit = 1073741824
 fs_permissions = [
     { access = "read", path = "./test/fixtures" },
     { access = "read", path = "./src/LeanSphincs.sol" },   # its SHA-256 is checked against upstream's
-    { access = "read", path = "./out" },                   # deployCode
 ]
 
 remappings = [

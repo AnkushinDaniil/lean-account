@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 /// @notice A leanSphincs signer for the tests, so that they sign the hash of a real user operation without
 ///         leaving the EVM. Its signatures are leanSphincs signatures (github.com/ethereum/lean-sphincs: the
-///         verifier at 43aca8f, formal/Scheme/Spec.lean at 898685d): src/LeanSphincs.sol accepts them, which is
+///         verifier at 7f27d80, formal/Scheme/Spec.lean at 898685d): src/LeanSphincs.sol accepts them, which is
 ///         what the tests check.
 /// @dev    It is not the signer of the specification and must not hold a real key. The specification derives
 ///         the public seed, the randomizer and every secret from the seed with SHAKE256; this one uses

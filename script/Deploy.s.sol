@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {Script, console} from "forge-std/Script.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../src/LeanAccountFactory.sol";
+import {LeanSphincs} from "../src/LeanSphincs.sol";
 import {FrameCode} from "../src/frame/FrameCode.sol";
 import {LeanFrameAccount} from "../src/frame/LeanFrameAccount.sol";
 import {EcdsaVerifier} from "../src/verifiers/EcdsaVerifier.sol";
@@ -30,8 +31,7 @@ contract Deploy is Script {
         require(entryPoint.code.length != 0, "no EntryPoint at this address");
 
         vm.startBroadcast();
-        // the compiled code of src/LeanSphincs.sol, not an import: see foundry.toml
-        address leanSphincs = _create2(vm.getCode("LeanSphincs.sol:LeanSphincs"));
+        address leanSphincs = _create2(type(LeanSphincs).creationCode);
         address leanSphincsProof = _create2(FrameCode.LEAN_SPHINCS_PROOF);
         address leanSphincsVerifier = _create2(
             abi.encodePacked(type(LeanSphincsVerifier).creationCode, abi.encode(leanSphincs, leanSphincsProof))

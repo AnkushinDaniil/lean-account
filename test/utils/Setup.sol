@@ -10,6 +10,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
+import {LeanSphincs} from "../../src/LeanSphincs.sol";
 import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
@@ -55,7 +56,7 @@ abstract contract Setup is Test {
 
     function setUp() public virtual {
         entryPoint = new EntryPoint();
-        leanSphincs = ILeanSphincs(deployCode("LeanSphincs.sol:LeanSphincs"));
+        leanSphincs = ILeanSphincs(address(new LeanSphincs()));
         leanSphincsProof = _deploy(FrameCode.LEAN_SPHINCS_PROOF);
         leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs, leanSphincsProof);
         ecdsaVerifier = new EcdsaVerifier(SECP256K1_VERIFIER);

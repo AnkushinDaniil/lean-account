@@ -36,7 +36,7 @@ SOLC_VERSION = "0.8.33"
 FLAGS = ["--strict-assembly", "--optimize", "--optimize-runs", "1000000", "--evm-version", "cancun", "--bin"]
 
 UPSTREAM = "src/LeanSphincs.sol"
-UPSTREAM_SHA256 = "48fb924fb3f10990d806cce451a58908f32fcb9cd179ba8b084c0aace871bead"
+UPSTREAM_SHA256 = "14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0"
 N, SIGNATURE = 18, 5646
 INPUT = 64 + 2 * N + SIGNATURE      # key || msg || P || root || signature
 MASK = "0x" + "ff" * N + "00" * (32 - N)
@@ -94,7 +94,8 @@ def proof_verifier():
     # each function per call (16 of `fors`), and the code is twice as large
     body = replace(body, "let p := sig.offset\n", "let p := sub(calldatasize(), %d)\n" % SIGNATURE, 1)
     # the rejections: a revert where upstream returns false
-    body = replace(body, "{ mstore(0, 0) return(0, 32) }", "{ revert(0, 0) }", 1)
+    # (one per layer, when the digits its one-time key signs do not sum to the target)
+    body = replace(body, "{ mstore(0, 0) return(0, 32) }", "{ revert(0, 0) }", 3)
     accepted = ("and(eq(and(h, %s), root), iszero(or(shl(%d, P), shl(32, m1))))" % (MASK, 8 * N))
     body = replace(body, "            mstore(0, %s)\n            return(0, 32)\n" % accepted,
                    "            if iszero(%s) { revert(0, 0) }\n            stop()\n" % accepted, 1)

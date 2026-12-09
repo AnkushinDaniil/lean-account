@@ -164,12 +164,12 @@ contract VerifiersTest is Setup {
 
     // ------------------------------------------------------------------ the code
 
-    /// src/LeanSphincs.sol is the verifier of github.com/ethereum/lean-sphincs at 43aca8f, byte for byte: this is
+    /// src/LeanSphincs.sol is the verifier of github.com/ethereum/lean-sphincs at 7f27d80, byte for byte: this is
     /// its SHA-256 there (evm/gas.json, verifier_sha256).
     function test_leanSphincsIsUpstreams() public view {
         assertEq(
             sha256(bytes(vm.readFile("src/LeanSphincs.sol"))),
-            0x48fb924fb3f10990d806cce451a58908f32fcb9cd179ba8b084c0aace871bead
+            0x14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0
         );
     }
 

@@ -123,7 +123,7 @@ contract LeanSphincsProofTest is Setup {
     /// data of a PUSH.
     function test_theCodeKeepsToThePureContext() public view {
         bytes memory code = leanSphincsProof.code;
-        assertEq(code.length, 5317, "the size of the runtime code");
+        assertEq(code.length, 5555, "the size of the runtime code");
         uint256[256] memory count;
         for (uint256 i = 0; i < code.length; i++) {
             uint8 op = uint8(code[i]);
