@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party components are NOT covered by the above and retain their own
-licensing and authorship:
-
-  - lib/forge-std, lib/openzeppelin-contracts, lib/account-abstraction
-      dependencies (git submodules); see each directory's own LICENSE file.
-  - src/LeanSphincs.sol, script/sphincs.py
-      from github.com/ethereum/lean-sphincs, MIT or Apache-2.0; see
-      licenses/lean-sphincs-LICENSE-MIT and licenses/lean-sphincs-LICENSE-APACHE.
