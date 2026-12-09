@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
+import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+
+import {IVerifier} from "../../src/IVerifier.sol";
+import {LeanAccount} from "../../src/LeanAccount.sol";
+import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
+import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
+import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {FrameCode} from "../../src/frame/FrameCode.sol";
+import {LeanSphincsSigner} from "./LeanSphincsSigner.sol";
+
+contract Counter {
+    uint256 public count;
+
+    function increment() external payable {
+        count++;
+    }
+}
+
+/// What the tests share: the contracts as script/Deploy.s.sol deploys them, under an EntryPoint v0.9
+/// (lib/account-abstraction), and the two signers of a default account, Alice's.
+abstract contract Setup is Test {
+    using LeanSphincsSigner for LeanSphincsSigner.Key;
+
+    uint256 constant LEAN_SPHINCS_SIGNATURE = 5646;
+    uint256 constant ECDSA_SIGNATURE = 65;
+    string constant KAT = "test/fixtures/kat.json";
+
+    /// `SECP256K1_VERIFIER` of EIP-8141 (a provisional assignment there).
+    address constant SECP256K1_VERIFIER = address(0x81a1);
+
+    EntryPoint entryPoint;
+    ILeanSphincs leanSphincs;
+    /// yul/LeanSphincsProof.yul: leanSphincs as the verifier of a PROOF frame.
+    address leanSphincsProof;
+    IVerifier leanSphincsVerifier;
+    IVerifier ecdsaVerifier;
+    LeanAccount implementation;
+    LeanAccountFactory factory;
+    Counter counter;
+
+    address bundler = makeAddr("bundler");
+    address payable beneficiary = payable(makeAddr("beneficiary"));
+    address payable recipient = payable(makeAddr("recipient"));
+
+    /// The ECDSA key of the default account.
+    address alice;
+    uint256 aliceKey;
+
+    function setUp() public virtual {
+        entryPoint = new EntryPoint();
+        leanSphincs = ILeanSphincs(deployCode("LeanSphincs.sol:LeanSphincs"));
+        leanSphincsProof = _deploy(FrameCode.LEAN_SPHINCS_PROOF);
+        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs, leanSphincsProof);
+        ecdsaVerifier = new EcdsaVerifier(SECP256K1_VERIFIER);
+        implementation = new LeanAccount(entryPoint);
+        factory = new LeanAccountFactory(implementation, ecdsaVerifier, leanSphincsVerifier);
+        counter = new Counter();
+        (alice, aliceKey) = makeAddrAndKey("alice");
+    }
+
+    function _deploy(bytes memory creationCode) internal returns (address deployed) {
+        assembly ("memory-safe") {
+            deployed := create(0, add(creationCode, 32), mload(creationCode))
+        }
+        require(deployed.code.length != 0, "deployment failed");
+    }
+
+    // ------------------------------------------------------------------ keys and signatures
+
+    /// A leanSphincs key of the test signer, which keeps 2^5 leaves of the top tree: 17,000 hashes to make, and
+    /// 8,000 more per signature than a key that keeps them all.
+    function _key(string memory label) internal pure returns (LeanSphincsSigner.Key memory) {
+        return LeanSphincsSigner.keygen(keccak256(bytes(label)), 5);
+    }
+
+    function _publicKey(LeanSphincsSigner.Key memory key) internal pure returns (bytes memory) {
+        return abi.encodePacked(key.pkSeed, key.pkRoot);
+    }
+
+    function _ecdsa(uint256 privateKey, bytes32 hash) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, hash);
+        return abi.encodePacked(r, s, v);
+    }
+
+    /// The `signature` of a user operation: each signature after its length on 2 bytes.
+    function _pack(bytes memory a) internal pure returns (bytes memory) {
+        return abi.encodePacked(uint16(a.length), a);
+    }
+
+    function _pack(bytes memory a, bytes memory b) internal pure returns (bytes memory) {
+        return abi.encodePacked(uint16(a.length), a, uint16(b.length), b);
+    }
+
+    function _pack(bytes memory a, bytes memory b, bytes memory c) internal pure returns (bytes memory) {
+        return abi.encodePacked(uint16(a.length), a, uint16(b.length), b, uint16(c.length), c);
+    }
+
+    /// Both signatures of a default account, of the key `ecdsaKey` and of `key`.
+    function _hybrid(uint256 ecdsaKey, LeanSphincsSigner.Key memory key, bytes32 hash)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return _pack(_ecdsa(ecdsaKey, hash), key.sign(hash, 0));
+    }
+
+    // ------------------------------------------------------------------ accounts
+
+    function _hybridSigners(address owner, LeanSphincsSigner.Key memory key)
+        internal
+        view
+        returns (LeanAccount.Signer[] memory)
+    {
+        return factory.hybridSigners(owner, key.pkSeed, key.pkRoot);
+    }
+
+    function _create(LeanAccount.Signer[] memory signers) internal returns (LeanAccount account) {
+        account = factory.createAccount(signers);
+        vm.deal(address(account), 10 ether);
+    }
+
+    /// Alice's default account: her ECDSA key, then `key`.
+    function _aliceAccount(LeanSphincsSigner.Key memory key) internal returns (LeanAccount) {
+        return _create(_hybridSigners(alice, key));
+    }
+
+    function _initCode(LeanAccount.Signer[] memory signers) internal view returns (bytes memory) {
+        return abi.encodePacked(address(factory), abi.encodeCall(factory.createAccount, (signers)));
+    }
+
+    function _signer(IVerifier verifier, bytes memory key) internal pure returns (LeanAccount.Signer memory) {
+        return LeanAccount.Signer({verifier: verifier, key: key});
+    }
+
+    function _assertSigners(LeanAccount account, LeanAccount.Signer[] memory expected) internal view {
+        LeanAccount.Signer[] memory signers = account.signers();
+        assertEq(signers.length, expected.length, "the number of signers");
+        for (uint256 i = 0; i < expected.length; i++) {
+            assertEq(address(signers[i].verifier), address(expected[i].verifier), "a verifier");
+            assertEq(signers[i].key, expected[i].key, "a key");
+        }
+    }
+
+    // ------------------------------------------------------------------ user operations
+
+    /// A user operation of `sender` at its next nonce, not signed.
+    function _op(address sender, bytes memory initCode, bytes memory callData)
+        internal
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op.sender = sender;
+        op.nonce = entryPoint.getNonce(sender, 0);
+        op.initCode = initCode;
+        op.callData = callData;
+        // verificationGasLimit (it covers the deployment when there is an initCode) | callGasLimit
+        op.accountGasLimits = bytes32((uint256(1_500_000) << 128) | 1_000_000);
+        op.preVerificationGas = 150_000;
+        // maxPriorityFeePerGas | maxFeePerGas
+        op.gasFees = bytes32((uint256(1 gwei) << 128) | 2 gwei);
+    }
+
+    /// A user operation by which the account calls itself.
+    function _selfOp(LeanAccount account, bytes memory call) internal view returns (PackedUserOperation memory) {
+        return _op(address(account), "", abi.encodeCall(BaseAccount.execute, (address(account), 0, call)));
+    }
+
+    function _pay(LeanAccount account, uint256 amount) internal view returns (PackedUserOperation memory) {
+        return _op(address(account), "", abi.encodeCall(BaseAccount.execute, (recipient, amount, "")));
+    }
+
+    function _handle(PackedUserOperation memory op) internal {
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        vm.prank(bundler, bundler);
+        entryPoint.handleOps(ops, beneficiary);
+    }
+
+    function _expectFailedOp(string memory reason) internal {
+        vm.expectRevert(abi.encodeWithSelector(IEntryPoint.FailedOp.selector, 0, reason));
+    }
+
+    /// The gas of the last call, a handleOps of the one operation `op`, and the bytes of its calldata. Under
+    /// `forge test --isolate` the call is a transaction of its own, and the gas is all of it: the 21,000, the
+    /// calldata, every first access.
+    function _logGas(string memory what, PackedUserOperation memory op) internal {
+        uint256 gas = vm.lastCallGas().gasTotalUsed;
+        PackedUserOperation[] memory ops = new PackedUserOperation[](1);
+        ops[0] = op;
+        bytes memory data = abi.encodeCall(entryPoint.handleOps, (ops, beneficiary));
+        uint256 zeros;
+        for (uint256 i = 0; i < data.length; i++) {
+            if (data[i] == 0) zeros++;
+        }
+        emit log_named_uint(string.concat(what, ": gas"), gas);
+        emit log_named_uint(string.concat(what, ": calldata bytes"), data.length);
+        emit log_named_uint(
+            string.concat(what, ": calldata gas (4 a zero byte, 16 another)"), 4 * zeros + 16 * (data.length - zeros)
+        );
+    }
+
+    /// validateUserOp as the EntryPoint calls it, on a user operation that has only a sender and a signature:
+    /// the account reads nothing else of it.
+    function _validate(LeanAccount account, bytes32 userOpHash, bytes memory signature)
+        internal
+        returns (uint256 validationData)
+    {
+        PackedUserOperation memory op;
+        op.sender = address(account);
+        op.signature = signature;
+        vm.prank(address(entryPoint));
+        return account.validateUserOp(op, userOpHash, 0);
+    }
+
+    function _flipped(bytes memory data, uint256 at, uint256 bit) internal pure returns (bytes memory out) {
+        out = bytes.concat(data);
+        out[at] ^= bytes1(uint8(1 << bit));
+    }
+}

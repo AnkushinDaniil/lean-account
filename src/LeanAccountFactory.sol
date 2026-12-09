@@ -1,47 +1,80 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
-import {ILeanSphincs, LeanAccount} from "./LeanAccount.sol";
+import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {IVerifier} from "./IVerifier.sol";
+import {LeanAccount} from "./LeanAccount.sol";
 
 /// @title LeanAccountFactory
-/// @notice Deploys the LeanAccount of a leanSphincs public key, with CREATE2: one account per key, at an
-///         address known before it is deployed. The EntryPoint and the verifier are those of the factory.
+/// @notice Makes the LeanAccount of a list of signers: a minimal proxy (ERC-1167) to `implementation`, at an
+///         address known before it is made (CREATE2), one account per list. The default list is
+///         `hybridSigners`: an ECDSA key, then a leanSphincs key.
 contract LeanAccountFactory {
-    IEntryPoint public immutable entryPoint;
-    ILeanSphincs public immutable verifier;
+    /// @notice The code of every account. Its EntryPoint is the accounts'.
+    LeanAccount public immutable implementation;
+    IVerifier public immutable ecdsaVerifier;
+    IVerifier public immutable leanSphincsVerifier;
 
-    event AccountCreated(address indexed account, bytes18 pkSeed, bytes18 pkRoot);
+    event AccountCreated(address indexed account);
 
-    /// @notice There is no code at the verifier's address.
-    error NoVerifier();
+    /// @notice There is no code at one of the addresses the factory is given.
+    error NoCode(address at);
 
-    constructor(IEntryPoint entryPoint_, ILeanSphincs verifier_) {
-        require(address(verifier_).code.length != 0, NoVerifier());
-        entryPoint = entryPoint_;
-        verifier = verifier_;
+    constructor(LeanAccount implementation_, IVerifier ecdsaVerifier_, IVerifier leanSphincsVerifier_) {
+        require(address(implementation_).code.length != 0, NoCode(address(implementation_)));
+        require(address(ecdsaVerifier_).code.length != 0, NoCode(address(ecdsaVerifier_)));
+        require(address(leanSphincsVerifier_).code.length != 0, NoCode(address(leanSphincsVerifier_)));
+        implementation = implementation_;
+        ecdsaVerifier = ecdsaVerifier_;
+        leanSphincsVerifier = leanSphincsVerifier_;
     }
 
-    /// @notice The account of the key `pkSeed || pkRoot`, deployed if it is not yet. Anyone may call it: the
-    ///         address fixes the key, the verifier and the EntryPoint.
-    /// @dev    Returns the account when it exists, so the same `initCode` works before and after deployment.
-    function createAccount(bytes18 pkSeed, bytes18 pkRoot) external returns (LeanAccount account) {
-        address predicted = getAddress(pkSeed, pkRoot);
+    /// @notice The default signers: the ECDSA key of `owner`, then the leanSphincs key `pkSeed || pkRoot`. A
+    ///         user operation of their account carries both signatures.
+    function hybridSigners(address owner, bytes18 pkSeed, bytes18 pkRoot)
+        external
+        view
+        returns (LeanAccount.Signer[] memory signers)
+    {
+        signers = new LeanAccount.Signer[](2);
+        signers[0] = LeanAccount.Signer({verifier: ecdsaVerifier, key: abi.encodePacked(owner)});
+        signers[1] = LeanAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
+    }
+
+    /// @notice The signers of an account without ECDSA: the leanSphincs key `pkSeed || pkRoot` alone.
+    function leanSphincsSigners(bytes18 pkSeed, bytes18 pkRoot)
+        external
+        view
+        returns (LeanAccount.Signer[] memory signers)
+    {
+        signers = new LeanAccount.Signer[](1);
+        signers[0] = LeanAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
+    }
+
+    /// @notice The account of `signers`, made if it is not yet. Anyone may call it: the address fixes the
+    ///         signers, in their order.
+    /// @dev    Returns the account when it exists, so the same `initCode` works before and after deployment. Its
+    ///         signers may have changed since.
+    function createAccount(LeanAccount.Signer[] calldata signers) external returns (LeanAccount account) {
+        address predicted = _predict(signers);
         if (predicted.code.length != 0) return LeanAccount(payable(predicted));
-        account = new LeanAccount{salt: 0}(entryPoint, verifier, pkSeed, pkRoot);
-        emit AccountCreated(address(account), pkSeed, pkRoot);
+        account = LeanAccount(payable(Clones.cloneDeterministic(address(implementation), _salt(signers))));
+        account.initialize(signers);
+        emit AccountCreated(address(account));
     }
 
-    /// @notice The address of the account of the key `pkSeed || pkRoot`, deployed or not. Reverts on the key the
-    ///         account refuses (a zero root), which has no account.
-    function getAddress(bytes18 pkSeed, bytes18 pkRoot) public view returns (address) {
-        require(pkRoot != 0, LeanAccount.ZeroRoot());
-        bytes32 initCodeHash = keccak256(
-            abi.encodePacked(type(LeanAccount).creationCode, abi.encode(entryPoint, verifier, pkSeed, pkRoot))
-        );
-        return
-            address(
-                uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), bytes32(0), initCodeHash))))
-            );
+    /// @notice The address of the account of `signers`, made or not. Reverts on a list no account can have
+    ///         (LeanAccount.checkSigners).
+    function getAddress(LeanAccount.Signer[] calldata signers) external view returns (address) {
+        implementation.checkSigners(signers);
+        return _predict(signers);
+    }
+
+    function _salt(LeanAccount.Signer[] calldata signers) private pure returns (bytes32) {
+        return keccak256(abi.encode(signers));
+    }
+
+    function _predict(LeanAccount.Signer[] calldata signers) private view returns (address) {
+        return Clones.predictDeterministicAddress(address(implementation), _salt(signers), address(this));
     }
 }
