@@ -1,0 +1,10 @@
+# Foundry
+out/
+cache/
+broadcast/
+
+# Python
+__pycache__/
+
+# Secrets
+.env

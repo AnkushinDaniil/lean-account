@@ -1,0 +1,41 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+solc = "0.8.33"
+evm_version = "cancun"
+via_ir = true
+optimizer = true
+# An account is deployed once per key, and pays for each byte of its code: 200 runs, the small code. The
+# verifier is deployed once for everyone and runs at every user operation: it keeps the settings it has upstream
+# (ethereum/lean-sphincs, evm/foundry.toml), 1,000,000 runs, which are those of its measured gas. A restriction on a
+# file binds every file that imports it, so nothing here imports src/LeanSphincs.sol: the tests and the
+# deployment script take its compiled code (deployCode, vm.getCode).
+optimizer_runs = 200
+additional_compiler_profiles = [{ name = "verifier", optimizer_runs = 1000000 }]
+compilation_restrictions = [{ paths = "src/LeanSphincs.sol", optimizer_runs = 1000000 }]
+# The test signer hashes about 100,000 times per signature.
+gas_limit = "18446744073709551615"
+memory_limit = 1073741824
+fs_permissions = [
+    { access = "read", path = "./test/fixtures" },
+    { access = "read", path = "./src/LeanSphincs.sol" },   # its SHA-256 is checked against upstream's
+    { access = "read", path = "./out" },                   # deployCode
+]
+
+remappings = [
+    "account-abstraction/=lib/account-abstraction/contracts/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+]
+
+[fmt]
+line_length = 120
+ignore = ["src/LeanSphincs.sol"]   # upstream's file, byte for byte
+
+# The immutables that are public keep the names of their getters (verifier(), pkSeed(), pkRoot()).
+[lint]
+exclude_lints = ["screaming-snake-case-immutable", "asm-keccak256"]
+ignore = ["test/**/*.sol", "test/*.sol", "src/LeanSphincs.sol"]   # the tests: false positives on 1 << b, and intended truncations
