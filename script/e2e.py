@@ -10,7 +10,7 @@
 Each user operation is sent to a bundler when BUNDLER_URL is set, and otherwise (or when the bundler refuses it) by
 a transaction that calls EntryPoint.handleOps itself, from a throwaway key made for that: the EntryPoint takes
 handleOps only from an address without code, which a funding key with an EIP-7702 delegation is not. The leanSphincs signatures are made by
-script/sphincs.py, upstream's reference signer (pure Python: a minute for the key, some seconds per signature).
+lib/lean-sphincs/evm/sphincs.py, upstream's reference signer (pure Python: a minute for the key, some seconds per signature).
 
     RPC_URL        the chain
     PRIVATE_KEY    a funded key: it gives the account, and the key that sends handleOps when no bundler does, their ether
@@ -31,7 +31,7 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "lib", "lean-sphincs", "evm"))
 import sphincs
 
 STATE = os.environ.get("E2E_STATE") or os.path.join(HERE, ".e2e.json")

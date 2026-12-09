@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {Script, console} from "forge-std/Script.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../src/LeanAccountFactory.sol";
-import {LeanSphincs} from "../src/LeanSphincs.sol";
+import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {FrameCode} from "../src/frame/FrameCode.sol";
 import {LeanFrameAccount} from "../src/frame/LeanFrameAccount.sol";
 import {EcdsaVerifier} from "../src/verifiers/EcdsaVerifier.sol";

@@ -10,7 +10,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
-import {LeanSphincs} from "../../src/LeanSphincs.sol";
+import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";

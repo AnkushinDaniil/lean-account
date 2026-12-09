@@ -1,5 +1,5 @@
 {
- "source": "github.com/ethereum/lean-sphincs 43aca8f8c6ef488fd64a145f3f58e9a55833702d, evm/sphincs.py",
+ "source": "github.com/ethereum/lean-sphincs, evm/sphincs.py",
  "profile": "standard",
  "context": "leanSPHINCS:n18:h5.5.18:k16a10w16v36T340",
  "messageSuffix": "0x00000000",

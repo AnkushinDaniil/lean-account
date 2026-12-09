@@ -164,13 +164,23 @@ contract VerifiersTest is Setup {
 
     // ------------------------------------------------------------------ the code
 
-    /// src/LeanSphincs.sol is the verifier of github.com/ethereum/lean-sphincs at 7f27d80, byte for byte: this is
-    /// its SHA-256 there (evm/gas.json, verifier_sha256).
+    /// The verifier is the file of the submodule lib/lean-sphincs that upstream measured (evm/gas.json), and the
+    /// one yul/LeanSphincsProof.yul was generated from (script/yul.py pins this SHA-256).
     function test_leanSphincsIsUpstreams() public view {
-        assertEq(
-            sha256(bytes(vm.readFile("src/LeanSphincs.sol"))),
-            0x14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0
-        );
+        bytes32 hash = sha256(bytes(vm.readFile("lib/lean-sphincs/evm/src/LeanSphincs.sol")));
+        assertEq(hash, 0x14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0);
+        string memory gas = vm.readFile("lib/lean-sphincs/evm/gas.json");
+        assertEq(vm.parseJsonString(gas, ".verifier_sha256"), _hex(hash));
+    }
+
+    function _hex(bytes32 value) internal pure returns (string memory) {
+        bytes memory digits = "0123456789abcdef";
+        bytes memory out = new bytes(64);
+        for (uint256 i = 0; i < 32; i++) {
+            out[2 * i] = digits[uint8(value[i]) >> 4];
+            out[2 * i + 1] = digits[uint8(value[i]) & 15];
+        }
+        return string(out);
     }
 
     /// The number of each instruction in the code at `a`, read in a line: the bytes a PUSH carries are skipped,

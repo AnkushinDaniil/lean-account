@@ -11,7 +11,7 @@ The ECDSA signer can be removed, which leaves a post-quantum account, and any ot
 | [src/IVerifier.sol](src/IVerifier.sol) | what a signature scheme is to an account |
 | [src/verifiers/EcdsaVerifier.sol](src/verifiers/EcdsaVerifier.sol) | ECDSA, secp256k1 |
 | [src/verifiers/LeanSphincsVerifier.sol](src/verifiers/LeanSphincsVerifier.sol) | leanSphincs, over upstream's verifier |
-| [src/LeanSphincs.sol](src/LeanSphincs.sol) | upstream's verifier, unchanged |
+| [lib/lean-sphincs](https://github.com/ethereum/lean-sphincs) | upstream, a submodule: its verifier (`evm/src/LeanSphincs.sol`) and reference signer (`evm/sphincs.py`) |
 | [yul/LeanSphincsProof.yul](yul/LeanSphincsProof.yul) | the same verifier, for the PROOF frames of EIP-8141 (generated) |
 | [yul/FrameHelper.yul](yul/FrameHelper.yul) | the instructions of EIP-8141 the frame account executes |
 | [src/LeanAccountFactory.sol](src/LeanAccountFactory.sol) | makes the account of a list of signers (CREATE2) |
@@ -106,7 +106,7 @@ with `removeSigner` or `addSigner` as its data. Dropping ECDSA is the same call 
 **Which leanSphincs.** The EIP has a leanSPHINCS verifier of its own (`LEANSPHINCS_VERIFIER`, `0x81a3`), but for
 another parameter set: EthLib's, 16-byte hashes and 7,740-byte signatures. This account uses the parameter set
 of ethereum/lean-sphincs only, so its PROOF frame names a contract, `LeanSphincsProof`. A verifier of PROOF frames
-may call no other contract and rejects by reverting, where `src/LeanSphincs.sol` takes ABI arguments and returns
+may call no other contract and rejects by reverting, where upstream's `LeanSphincs.sol` takes ABI arguments and returns
 false; so `LeanSphincsProof` is that file's assembly, copied by `script/yul.py`, with another input and a revert
 in the place of each rejection. The tests compare the two on the same signatures.
 
@@ -122,7 +122,7 @@ new deployment of that one contract; the account does not.
 instructions, so no frame transaction has run. The tests cover:
 
 - `LeanSphincsProof`, for real: it is an ordinary contract. It accepts the reference signer's signatures, rejects
-  everything else, agrees with `src/LeanSphincs.sol` under fuzzing, and its code has no instruction the pure
+  everything else, agrees with upstream's verifier under fuzzing, and its code has no instruction the pure
   context of a PROOF frame forbids.
 - `LeanFrameAccount`, with the three instructions it executes (`TXPARAM`, `HASCLAIM`, `APPROVE`) answered by a
   model of the transaction ([test/frame/FrameModel.sol](test/frame/FrameModel.sol)); the PROOF frames of the model
@@ -136,18 +136,24 @@ under the EIP's rules, and anything a client would do differently from the text.
 
 ## leanSphincs
 
-`src/LeanSphincs.sol` is `evm/src/LeanSphincs.sol` of github.com/ethereum/lean-sphincs at
-`7f27d804ceb501b2ccfa5134bb0f1f474f578acf` ("no mstore8, wots returns a flag", one commit after `898685d`), byte
-for byte: a test checks its SHA-256, `14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0`, the one
-that commit records in `evm/gas.json`. Its commit states that every answer is the same as the verifier's before it (`43aca8f`), and the tests
-here pass on both; the reference signer is the same file at both commits. Everything is compiled with upstream's settings (solc
-0.8.33, via-IR, 1,000,000 optimizer runs, Cancun), which make the verifier 11,582 bytes.
+The verifier and the reference signer are not copied here: [github.com/ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs)
+is a submodule, `lib/lean-sphincs`, at `79f5ff35279a9925965e460dd00649b293465926` (its `main` on 2026-12-09). The
+contracts import `lean-sphincs/LeanSphincs.sol`, which is `evm/src/LeanSphincs.sol` there, and the scripts import
+`evm/sphincs.py`. Everything is compiled with upstream's settings (solc 0.8.33, via-IR, 1,000,000 optimizer runs,
+Cancun), which make the verifier 11,582 bytes.
+
+A test checks that the verifier's SHA-256 is the one upstream records for its measured gas (`evm/gas.json`) and
+the one `yul/LeanSphincsProof.yul` was generated from,
+`14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0`. To move to another commit of upstream: check
+it out in `lib/lean-sphincs`, and if the verifier changed, put its SHA-256 in `script/yul.py` and in that test, and
+run `python3 script/yul.py`; `python3 script/kat.py --check` says whether the reference signer still gives the
+signatures of `test/fixtures/kat.json`.
+
+Upstream says of itself, at that commit: under audit, may change for security reasons, do not use in production.
 
 The parameter set is `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`: 18-byte hashes, a hypertree of heights
-18 + 5 + 5, FORS 16 x 10, WOTS+C with 36 chains of 16. At the pinned commit the Lean specification
-(`formal/Scheme/Spec.lean`) is still on the previous parameter set; it is on this one from `64944f8`, two commits
-later (merged as `898685d`), where the verifier and the reference signer are the same files. It bounds the
-signatures of one key: 287,700 for a key of the standard profile, 29,040,000 for the automated one. Every signed
+18 + 5 + 5, FORS 16 x 10, WOTS+C with 36 chains of 16. The specification (`formal/Scheme/Spec.lean`) bounds the
+signatures of one key: 340,000 for a key of the standard profile, 32,610,000 for the automated one. Every signed
 user operation counts, whether it lands or not, and so does the proof of `addSigner`. The signer has no state to
 keep.
 
@@ -159,13 +165,14 @@ keep.
     python3 script/yul.py --check   # the Yul code and its compiled form are what the script writes (needs solc 0.8.33)
     python3 script/e2e.py           # real user operations on a live chain: see its first lines, and Sepolia below
 
-Clone with `--recurse-submodules` (forge-std v1.15.0, account-abstraction v0.9.0, openzeppelin-contracts v5.5.0).
+Clone with `--recurse-submodules` (forge-std v1.15.0, account-abstraction v0.9.0, openzeppelin-contracts v5.5.0,
+lean-sphincs).
 
 ECDSA is signed by Foundry's cheatcode. Two signers sign leanSphincs:
 
-- [script/sphincs.py](script/sphincs.py), upstream's reference signer (`evm/sphincs.py` at the same commit,
-  unchanged). `script/kat.py` signs three hashes with it under two keys of the standard profile, into
-  [test/fixtures/kat.json](test/fixtures/kat.json); the tests have the verifiers and the accounts accept each.
+- `lib/lean-sphincs/evm/sphincs.py`, upstream's reference signer. `script/kat.py` signs three hashes with it
+  under two keys of the standard profile, into [test/fixtures/kat.json](test/fixtures/kat.json); the tests have
+  the verifiers and the accounts accept each.
 - [test/utils/LeanSphincsSigner.sol](test/utils/LeanSphincsSigner.sol), a signer in Solidity written for these
   tests, so that they sign the hash of a real user operation inside `forge test` and send it through
   `EntryPoint.handleOps`. It follows the specification for everything a verifier sees, and derives its secrets
@@ -229,12 +236,18 @@ gas, and what it pays for new state comes on top. The deployment of LeanSphincs 
 
 ### Sepolia
 
-This version, deployed on 2026-12-09. The code on chain is the local build's, byte for byte (compared for
-LeanSphincs and LeanSphincsProof; by size for the others). The sources are not verified on an explorer.
+Deployed on 2026-12-09 from commit `5c72479`, where the code on chain was the local build's, byte for byte (compared
+for LeanSphincs and LeanSphincsProof; by size for the others). The sources are not verified on an explorer.
+
+Since then the verifier is imported from the submodule and no longer from a copy in `src/`. No instruction of
+any contract changed, but the compiler ends each contract's code with a 32-byte hash of its build description,
+which names the paths and the import remappings: today's build of every Solidity contract differs from the one on
+Sepolia in those 32 bytes, and in nothing else (LeanSphincsProof, which has no such hash, is the same). The
+deployment script derives addresses from the code, so it would deploy them all again, at other addresses.
 
 | | address | gas used |
 |---|---|---|
-| LeanSphincs (`7f27d80`) | [`0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e`](https://sepolia.etherscan.io/address/0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e) | 18,047,162 |
+| LeanSphincs | [`0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e`](https://sepolia.etherscan.io/address/0xD0237edcDc5F99411A6DD1bAaA3b0Cb698b6ce0e) | 18,047,162 |
 | LeanSphincsProof | [`0x160746835CA2A7e90ce989c79440b67aDF946c13`](https://sepolia.etherscan.io/address/0x160746835CA2A7e90ce989c79440b67aDF946c13) | 8,799,897 |
 | LeanSphincsVerifier | [`0x25b4F714E7109BaEA9Dd4859E925F8B8b23cCC3e`](https://sepolia.etherscan.io/address/0x25b4F714E7109BaEA9Dd4859E925F8B8b23cCC3e) | 2,744,943 |
 | EcdsaVerifier | [`0xBB7eF5d350938c119905E9E445A44a174EcB22e3`](https://sepolia.etherscan.io/address/0xBB7eF5d350938c119905E9E445A44a174EcB22e3) | 2,115,772 |
@@ -268,11 +281,10 @@ direct call of `handleOps`, before the script gave the bundler enough `preVerifi
 No frame transaction has been sent: Sepolia has no EIP-8141.
 
 The first version of the account (commit `25d6c24`: one leanSphincs key in the code of each account, no ECDSA) is
-there too: the verifier of `43aca8f` at `0x04FA426Ffb1c0c99810E087dbc11d67BE7F3363d`, and its factory at
+there too: an earlier verifier (upstream's `43aca8f`) at `0x04FA426Ffb1c0c99810E087dbc11d67BE7F3363d`, and its factory at
 `0xf209626622AD4B7c9f1f9d31D71d6B77a7afE301`. No account was made with it.
 
 ## License
 
-MIT: see [LICENSE](LICENSE). `src/LeanSphincs.sol` and `script/sphincs.py` are from ethereum/lean-sphincs, which
-is licensed MIT or Apache-2.0: they are used here under MIT, and their notice is
-[licenses/lean-sphincs-LICENSE-MIT](licenses/lean-sphincs-LICENSE-MIT).
+MIT: see [LICENSE](LICENSE). `lib/lean-sphincs` is upstream's repository, under its own licences (MIT or
+Apache-2.0); `yul/LeanSphincsProof.yul` is generated from its verifier.

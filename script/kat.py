@@ -6,8 +6,8 @@ has them verified. The message leanSphincs signs is 36 bytes; the account's is
 
     m = userOpHash (32 bytes) || 00 00 00 00
 
-The signer is script/sphincs.py, the file evm/sphincs.py of github.com/ethereum/lean-sphincs at 43aca8f,
-unchanged. It is pure Python: a key takes about a minute, a signature some seconds.
+The signer is lib/lean-sphincs/evm/sphincs.py, upstream's reference signer (github.com/ethereum/lean-sphincs, a
+submodule). It is pure Python: a key takes about a minute, a signature some seconds.
 
     python3 script/kat.py            writes test/fixtures/kat.json
     python3 script/kat.py --check    fails if the file is not what this script writes
@@ -19,7 +19,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "lib", "lean-sphincs", "evm"))
 import sphincs
 
 OUT = os.path.join(HERE, "..", "test", "fixtures", "kat.json")
@@ -46,7 +46,7 @@ def key_vectors(entry):
 def main():
     with multiprocessing.Pool(len(VECTORS)) as pool:
         vectors = [v for per_key in pool.map(key_vectors, VECTORS) for v in per_key]
-    text = json.dumps(dict(source="github.com/ethereum/lean-sphincs 43aca8f8c6ef488fd64a145f3f58e9a55833702d, evm/sphincs.py",
+    text = json.dumps(dict(source="github.com/ethereum/lean-sphincs, evm/sphincs.py",
                            profile="standard", context=sphincs.CONTEXT.decode(), messageSuffix="0x" + SUFFIX.hex(),
                            vectors=vectors), indent=1) + "\n"
     if "--check" in sys.argv[1:]:

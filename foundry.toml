@@ -8,7 +8,7 @@ solc = "0.8.33"
 evm_version = "cancun"
 via_ir = true
 optimizer = true
-# The settings of the verifier upstream (ethereum/lean-sphincs, evm/foundry.toml), for every contract: each is
+# The settings of the verifier upstream (lib/lean-sphincs/evm/foundry.toml), for every contract: each is
 # deployed once (an account is a 45-byte proxy to LeanAccount or LeanFrameAccount), and runs at every operation.
 optimizer_runs = 1000000
 # The test signer hashes about 100,000 times per signature.
@@ -16,20 +16,20 @@ gas_limit = "18446744073709551615"
 memory_limit = 1073741824
 fs_permissions = [
     { access = "read", path = "./test/fixtures" },
-    { access = "read", path = "./src/LeanSphincs.sol" },   # its SHA-256 is checked against upstream's
+    { access = "read", path = "./lib/lean-sphincs/evm" },  # the verifier's SHA-256, and the one upstream records
 ]
 
 remappings = [
     "account-abstraction/=lib/account-abstraction/contracts/",
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "forge-std/=lib/forge-std/src/",
+    "lean-sphincs/=lib/lean-sphincs/evm/src/",
 ]
 
 [fmt]
 line_length = 120
-ignore = ["src/LeanSphincs.sol"]   # upstream's file, byte for byte
 
 # The immutables that are public keep the names of their getters (verifier(), pkSeed(), pkRoot()).
 [lint]
 exclude_lints = ["screaming-snake-case-immutable", "asm-keccak256"]
-ignore = ["test/**/*.sol", "test/*.sol", "src/LeanSphincs.sol"]   # the tests: false positives on 1 << b, and intended truncations
+ignore = ["test/**/*.sol", "test/*.sol"]   # the tests: false positives on 1 << b, and intended truncations

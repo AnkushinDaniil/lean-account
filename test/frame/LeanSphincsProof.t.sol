@@ -6,7 +6,7 @@ import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {Setup} from "../utils/Setup.sol";
 
 /// yul/LeanSphincsProof.yul, leanSphincs as the verifier of a PROOF frame of EIP-8141: it accepts what
-/// src/LeanSphincs.sol, upstream's verifier, accepts, by not reverting, and its code keeps to the pure context.
+/// LeanSphincs.sol, upstream's verifier, accepts, by not reverting, and its code keeps to the pure context.
 contract LeanSphincsProofTest is Setup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
