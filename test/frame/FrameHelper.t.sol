@@ -4,16 +4,17 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
 
-/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the 81
+/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the 97
 /// bytes the accounts will reach by DELEGATECALL are executed here by an interpreter of the few instructions they
 /// use, which stops on any other. It records the one instruction of EIP-8141 a call executes and its operands as
 /// they are on the stack, and that is what the tests check: the right instruction, with its operands in the
-/// order of the EIP (ethereum/EIPs master d44d2fd4).
+/// order of the EIPs (ethereum/EIPs master 7dbd3287).
 contract FrameHelperTest is Test {
     uint256 constant TXPARAM = 0xb0;
     uint256 constant FRAMEPARAM = 0xb3;
     uint256 constant HASCLAIM = 0xb4;
     uint256 constant APPROVE = 0xaa;
+    uint256 constant SETSELFDELEGATE = 0xa7;
 
     struct Run {
         bool success; // the call returned, or ended by STOP or APPROVE
@@ -28,14 +29,14 @@ contract FrameHelperTest is Test {
         bytes memory creation = FrameCode.FRAME_HELPER;
         assertEq(
             bytes10(creation),
-            hex"605180600a5f395ff3fe",
-            "PUSH1 81, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN, INVALID"
+            hex"606180600a5f395ff3fe",
+            "PUSH1 97, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN, INVALID"
         );
         code = new bytes(creation.length - 10);
         for (uint256 i = 0; i < code.length; i++) {
             code[i] = creation[10 + i];
         }
-        assertEq(code.length, 81);
+        assertEq(code.length, 97);
     }
 
     function _word(bytes memory data, uint256 at) internal pure returns (uint256 word) {
@@ -102,10 +103,10 @@ contract FrameHelperTest is Test {
                 }
                 run.success = op == 0xf3;
                 return run;
-            } else if (op == TXPARAM || op == FRAMEPARAM || op == HASCLAIM || op == APPROVE) {
+            } else if (op == TXPARAM || op == FRAMEPARAM || op == HASCLAIM || op == APPROVE || op == SETSELFDELEGATE) {
                 require(run.instruction == 0, "a second instruction of EIP-8141");
                 run.instruction = op;
-                uint256 inputs = op == TXPARAM ? 1 : op == FRAMEPARAM ? 2 : 3;
+                uint256 inputs = op == TXPARAM || op == SETSELFDELEGATE ? 1 : op == FRAMEPARAM ? 2 : 3;
                 run.operands = new uint256[](inputs);
                 for (uint256 i = 0; i < inputs; i++) {
                     run.operands[i] = stack[top - 1 - i];
@@ -172,9 +173,19 @@ contract FrameHelperTest is Test {
         assertEq(run.returned.length, 0);
     }
 
-    /// Anything else reverts, and executes no instruction of EIP-8141.
+    /// 0x05: SETSELFDELEGATE(a) of EIP-7851, and what it pushed returned.
+    function testFuzz_setSelfDelegate(uint256 delegate, uint256 answer, uint256 b, uint256 c) public pure {
+        Run memory run = _run(_call(5, delegate, b, c), answer);
+        assertTrue(run.success);
+        assertEq(run.instruction, SETSELFDELEGATE);
+        assertEq(run.operands.length, 1);
+        assertEq(run.operands[0], delegate);
+        assertEq(run.returned, abi.encode(answer));
+    }
+
+    /// Anything else reverts, and executes none of these instructions.
     function testFuzz_anyOtherCallReverts(uint8 op, uint256 a, uint256 b, uint256 c) public pure {
-        vm.assume(op == 0 || op > 4);
+        vm.assume(op == 0 || op > 5);
         Run memory run = _run(_call(op, a, b, c), 1);
         assertFalse(run.success);
         assertEq(run.instruction, 0);
@@ -200,9 +211,10 @@ contract FrameHelperTest is Test {
         assertEq(count[FRAMEPARAM], 1);
         assertEq(count[HASCLAIM], 1);
         assertEq(count[APPROVE], 1);
+        assertEq(count[SETSELFDELEGATE], 1);
         // STOP PUSH0 PUSH1 CALLDATALOAD SHR DUP1 SWAP1 POP EQ JUMPI JUMPDEST MSTORE RETURN REVERT
         uint8[14] memory others = [0x00, 0x5f, 0x60, 0x35, 0x1c, 0x80, 0x90, 0x50, 0x14, 0x57, 0x5b, 0x52, 0xf3, 0xfd];
-        uint256 total = 4;
+        uint256 total = 5;
         for (uint256 i = 0; i < others.length; i++) {
             total += count[others[i]];
         }

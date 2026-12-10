@@ -126,40 +126,10 @@ contract VerifiersTest is Setup {
         }
     }
 
-    function test_leanSphincs_needsItsTwoVerifiers() public {
-        LeanSphincsVerifier verifier = LeanSphincsVerifier(address(leanSphincsVerifier));
-        assertEq(address(verifier.leanSphincs()), address(leanSphincs));
-        assertEq(verifier.proofVerifier(), leanSphincsProof);
-        address nothing = makeAddr("nothing");
-        vm.expectRevert(abi.encodeWithSelector(LeanSphincsVerifier.NoCode.selector, nothing));
-        new LeanSphincsVerifier(ILeanSphincs(nothing), leanSphincsProof);
-        vm.expectRevert(abi.encodeWithSelector(LeanSphincsVerifier.NoCode.selector, nothing));
-        new LeanSphincsVerifier(leanSphincs, nothing);
-    }
-
-    // ------------------------------------------------------------------ the claims of frame transactions
-
-    /// ECDSA: the protocol's verifier, and the address in a word.
-    function test_ecdsa_frameClaim() public view {
-        (address verifier, bytes32 key) = ecdsaVerifier.frameClaim(abi.encodePacked(alice));
-        assertEq(verifier, SECP256K1_VERIFIER);
-        assertEq(key, bytes32(uint256(uint160(alice))));
-        (verifier, key) = ecdsaVerifier.frameClaim(abi.encode(alice));
-        assertEq(verifier, address(0), "not a key: no claim");
-        assertEq(key, 0);
-        (verifier,) = ecdsaVerifier.frameClaim("");
-        assertEq(verifier, address(0));
-    }
-
-    /// leanSphincs: the verifier of PROOF frames, and the hash of the public key.
-    function test_leanSphincs_frameClaim() public view {
-        bytes memory publicKey = abi.encodePacked(bytes18(keccak256("seed")), bytes18(keccak256("root")));
-        (address verifier, bytes32 key) = leanSphincsVerifier.frameClaim(publicKey);
-        assertEq(verifier, leanSphincsProof);
-        assertEq(key, keccak256(publicKey));
-        (verifier, key) = leanSphincsVerifier.frameClaim(abi.encodePacked(publicKey, hex"00"));
-        assertEq(verifier, address(0), "not a key: no claim");
-        assertEq(key, 0);
+    function test_leanSphincs_needsItsVerifier() public {
+        assertEq(address(LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs()), address(leanSphincs));
+        vm.expectRevert(LeanSphincsVerifier.NoLeanSphincs.selector);
+        new LeanSphincsVerifier(ILeanSphincs(makeAddr("nothing")));
     }
 
     // ------------------------------------------------------------------ the code
@@ -234,6 +204,8 @@ contract VerifiersTest is Setup {
         for (uint256 c = 0; c < contracts.length; c++) {
             uint256[256] memory count = _instructions(contracts[c]);
             for (uint256 i = 0; i < forbidden.length; i++) {
+                // the account changes its code by DELEGATECALL (upgradeToAndCall), not in a validation
+                if (c == 0 && forbidden[i] == 0xf4) continue;
                 assertEq(count[forbidden[i]], 0, string.concat(names[c], ": instruction ", vm.toString(forbidden[i])));
             }
             // SLOAD, SSTORE: the account's own signers, and nowhere else

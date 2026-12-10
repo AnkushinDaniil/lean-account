@@ -7,6 +7,10 @@ import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {IERC1967} from "@openzeppelin/contracts/interfaces/IERC1967.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 import {IERC1155Receiver} from "@openzeppelin/contracts/token/ERC1155/IERC1155Receiver.sol";
@@ -21,6 +25,9 @@ import {Counter, Setup} from "./utils/Setup.sol";
 /// the cheatcode, leanSphincs by test/utils/LeanSphincsSigner.sol.
 contract LeanAccountTest is Setup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
+
+    /// ERC-1967: where a proxy keeps the address of its implementation.
+    bytes32 constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
     // ------------------------------------------------------------------ the factory
 
@@ -48,11 +55,8 @@ contract LeanAccountTest is Setup {
         assertEq(address(account), predicted);
         assertEq(address(account.entryPoint()), address(entryPoint));
         _assertSigners(account, signers);
-        // the account is the minimal proxy of ERC-1167 to the implementation: 45 bytes, nothing to upgrade
-        assertEq(
-            address(account).code,
-            abi.encodePacked(hex"363d3d373d3d3d363d73", address(implementation), hex"5af43d82803e903d91602b57fd5bf3")
-        );
+        // the account is a proxy (ERC-1967) to the implementation
+        assertEq(address(uint160(uint256(vm.load(address(account), IMPLEMENTATION_SLOT)))), address(implementation));
         assertEq(address(factory.implementation()), address(implementation));
         assertEq(address(factory.ecdsaVerifier()), address(ecdsaVerifier));
         assertEq(address(factory.leanSphincsVerifier()), address(leanSphincsVerifier));
@@ -148,10 +152,7 @@ contract LeanAccountTest is Setup {
     }
 
     function new_LeanSphincsVerifier() internal returns (IVerifier) {
-        return
-            IVerifier(
-                deployCode("LeanSphincsVerifier.sol:LeanSphincsVerifier", abi.encode(leanSphincs, leanSphincsProof))
-            );
+        return IVerifier(deployCode("LeanSphincsVerifier.sol:LeanSphincsVerifier", abi.encode(leanSphincs)));
     }
 
     function test_factory_refusesAnAddressWithoutCode() public {
@@ -181,6 +182,14 @@ contract LeanAccountTest is Setup {
         vm.expectRevert(LeanAccount.AlreadyInitialized.selector);
         implementation.initialize(mallory);
         assertEq(implementation.signers().length, 0);
+
+        // a proxy takes its signers as it is made: one made without them never has any
+        LeanAccount bare = LeanAccount(payable(address(new ERC1967Proxy(address(implementation), ""))));
+        vm.expectRevert(LeanAccount.NotInitializer.selector);
+        bare.initialize(mallory);
+        vm.prank(address(factory));
+        vm.expectRevert(LeanAccount.NotInitializer.selector);
+        bare.initialize(mallory);
     }
 
     // ------------------------------------------------------------------ the default account, through the EntryPoint
@@ -553,6 +562,65 @@ contract LeanAccountTest is Setup {
         assertNotEq(hash, account.addSignerHash(ecdsaVerifier, key), "another chain");
     }
 
+    // ------------------------------------------------------------------ the code of an account
+
+    /// The account leaves its code for other code, by a user operation all its signers have signed. It keeps its
+    /// address and its signers.
+    function test_upgrade() public {
+        LeanSphincsSigner.Key memory key = _key("alice");
+        LeanAccount account = _aliceAccount(key);
+        LeanAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        // other code: LeanAccount again, of another EntryPoint
+        EntryPoint otherEntryPoint = new EntryPoint();
+        LeanAccount other = new LeanAccount(otherEntryPoint);
+
+        PackedUserOperation memory op =
+            _selfOp(account, abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (address(other), "")));
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        vm.expectEmit(address(account));
+        emit IERC1967.Upgraded(address(other));
+        _handle(op);
+
+        assertEq(address(uint160(uint256(vm.load(address(account), IMPLEMENTATION_SLOT)))), address(other));
+        assertEq(address(account.entryPoint()), address(otherEntryPoint), "the new code runs");
+        _assertSigners(account, signers);
+        // and it validates for the same signers
+        bytes32 userOpHash = keccak256("an operation");
+        PackedUserOperation memory next;
+        next.sender = address(account);
+        next.signature = _hybrid(aliceKey, key, userOpHash);
+        vm.prank(address(otherEntryPoint));
+        assertEq(account.validateUserOp(next, userOpHash, 0), SIG_VALIDATION_SUCCESS);
+    }
+
+    /// Only the account changes its code, and only for code made to be the code of such an account.
+    function test_upgrade_refusesOthersAndWhatIsNotAnImplementation() public {
+        LeanSphincsSigner.Key memory key = _key("alice");
+        LeanAccount account = _aliceAccount(key);
+        LeanAccount other = new LeanAccount(entryPoint);
+
+        address[4] memory callers = [address(this), address(entryPoint), address(factory), alice];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(LeanAccount.NotSelf.selector);
+            account.upgradeToAndCall(address(other), "");
+        }
+
+        vm.startPrank(address(account));
+        // a contract that is not an implementation; an address without code
+        vm.expectRevert(abi.encodeWithSelector(ERC1967Utils.ERC1967InvalidImplementation.selector, address(counter)));
+        account.upgradeToAndCall(address(counter), "");
+        vm.expectRevert();
+        account.upgradeToAndCall(makeAddr("nothing"), "");
+        vm.stopPrank();
+        assertEq(address(uint160(uint256(vm.load(address(account), IMPLEMENTATION_SLOT)))), address(implementation));
+
+        // the implementation is not a proxy: it has no code to change
+        vm.prank(address(implementation));
+        vm.expectRevert(UUPSUpgradeable.UUPSUnauthorizedCallContext.selector);
+        implementation.upgradeToAndCall(address(other), "");
+    }
+
     // ------------------------------------------------------------------ the account alone
 
     function test_onlyTheEntryPointValidatesAndExecutes() public {
@@ -700,15 +768,16 @@ contract LeanAccountTest is Setup {
         vm.record();
         assertEq(_validate(account, userOpHash, signatures), SIG_VALIDATION_SUCCESS);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(account));
-        // seven slots: the length of the list; the verifier and the key (20 bytes: one slot) of the ECDSA signer;
-        // the verifier and the key (36 bytes: its length, then two slots) of the leanSphincs signer
+        // eight slots: the implementation of the proxy; the length of the list; the verifier and the key (20 bytes:
+        // one slot) of the ECDSA signer; the verifier and the key (36 bytes: its length, then two slots) of the
+        // leanSphincs signer
         uint256 slots;
         for (uint256 i = 0; i < reads.length; i++) {
             uint256 j = 0;
             while (j < i && reads[j] != reads[i]) j++;
             if (j == i) slots++;
         }
-        assertEq(slots, 7, "slots read");
+        assertEq(slots, 8, "slots read");
         assertEq(writes.length, 0, "writes");
         address[5] memory others = [
             address(implementation),

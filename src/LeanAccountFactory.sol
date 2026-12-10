@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {LeanAccount} from "./LeanAccount.sol";
 
 /// @title LeanAccountFactory
-/// @notice Makes the LeanAccount of a list of signers: a minimal proxy (ERC-1167) to `implementation`, at an
-///         address known before it is made (CREATE2), one account per list. The default list is
-///         `hybridSigners`: an ECDSA key, then a leanSphincs key.
+/// @notice Makes the LeanAccount of a list of signers: a proxy (ERC-1967) to `implementation`, at an address
+///         known before it is made (CREATE2), one account per list. The default list is `hybridSigners`: an ECDSA
+///         key, then a leanSphincs key. The account can later leave `implementation` for other code, by itself.
 contract LeanAccountFactory {
-    /// @notice The code of every account. Its EntryPoint is the accounts'.
+    /// @notice The code of an account when it is made. Its EntryPoint is the accounts'.
     LeanAccount public immutable implementation;
     IVerifier public immutable ecdsaVerifier;
     IVerifier public immutable leanSphincsVerifier;
@@ -54,12 +55,12 @@ contract LeanAccountFactory {
     /// @notice The account of `signers`, made if it is not yet. Anyone may call it: the address fixes the
     ///         signers, in their order.
     /// @dev    Returns the account when it exists, so the same `initCode` works before and after deployment. Its
-    ///         signers may have changed since.
+    ///         signers and its code may have changed since.
     function createAccount(LeanAccount.Signer[] calldata signers) external returns (LeanAccount account) {
         address predicted = _predict(signers);
         if (predicted.code.length != 0) return LeanAccount(payable(predicted));
-        account = LeanAccount(payable(Clones.cloneDeterministic(address(implementation), _salt(signers))));
-        account.initialize(signers);
+        // the proxy gives itself its signers as it is made
+        account = LeanAccount(payable(address(new ERC1967Proxy{salt: 0}(address(implementation), _init(signers)))));
         emit AccountCreated(address(account));
     }
 
@@ -70,11 +71,13 @@ contract LeanAccountFactory {
         return _predict(signers);
     }
 
-    function _salt(LeanAccount.Signer[] calldata signers) private pure returns (bytes32) {
-        return keccak256(abi.encode(signers));
+    function _init(LeanAccount.Signer[] calldata signers) private pure returns (bytes memory) {
+        return abi.encodeCall(LeanAccount.initialize, (signers));
     }
 
     function _predict(LeanAccount.Signer[] calldata signers) private view returns (address) {
-        return Clones.predictDeterministicAddress(address(implementation), _salt(signers), address(this));
+        bytes memory creationCode =
+            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), _init(signers)));
+        return Create2.computeAddress(0, keccak256(creationCode));
     }
 }

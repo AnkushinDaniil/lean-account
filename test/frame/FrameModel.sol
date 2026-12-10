@@ -4,8 +4,8 @@ pragma solidity ^0.8.28;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {LeanFrameAccount} from "../../src/frame/LeanFrameAccount.sol";
 
-/// @notice A model of one frame transaction: as much of EIP-8141 (ethereum/EIPs master d44d2fd4) as a
-///         LeanFrameAccount sees. It runs the PROOF frames as the protocol does (the verifier is called on
+/// @notice A model of one frame transaction: as much of EIP-8141 and EIP-7851 (ethereum/EIPs master 7dbd3287) as
+///         a LeanFrameAccount sees. It runs the PROOF frames as the protocol does (the verifier is called on
 ///         `key || msg || proof`, and the claim holds if the call succeeds), answers HASCLAIM, and applies the
 ///         rules of APPROVE. No client has that text yet: this is what stands for one in the tests.
 /// @dev    It is not the protocol. The signature hash is a value the test gives, not the hash of an encoded
@@ -16,6 +16,7 @@ contract FrameModel {
     uint256 constant APPROVE_EXECUTION = 2;
 
     uint256 transaction;
+    bool inTransaction;
     address public sender;
     bytes32 public sigHash;
     mapping(bytes32 => bool) claims;
@@ -33,6 +34,7 @@ contract FrameModel {
     function begin(address sender_, bytes32 sigHash_) external {
         transaction++;
         (sender, sigHash) = (sender_, sigHash_);
+        inTransaction = true;
         (allowedScope, senderApproved, payer) = (0, false, address(0));
     }
 
@@ -56,6 +58,25 @@ contract FrameModel {
         return claims[keccak256(abi.encode(transaction, verifier, key, message))];
     }
 
+    /// SETSELFDELEGATE of EIP-7851, by the account (the caller): records the delegation the account will have when
+    /// the frame ends, with ECDSA disabled, and pushes 1; a zero address changes nothing, and pushes 0. (The
+    /// protocol also halts in a static context and in an account that is not a delegated EOA: not modelled.)
+    mapping(address => address) public pendingDelegate;
+
+    function setSelfDelegate(address delegate) external returns (bool) {
+        require(inTransaction, Invalid("SETSELFDELEGATE outside a transaction of the model"));
+        if (delegate == address(0) || refuseDelegation) return false;
+        pendingDelegate[msg.sender] = delegate;
+        return true;
+    }
+
+    /// For the tests: SETSELFDELEGATE pushes 0 whatever the address.
+    bool public refuseDelegation;
+
+    function setRefuseDelegation(bool refuse) external {
+        refuseDelegation = refuse;
+    }
+
     /// APPROVE, by the account that runs the frame (the caller: the frame's target).
     function approve(uint256 scope) external {
         address target = msg.sender;
@@ -73,12 +94,14 @@ contract FrameModel {
     }
 }
 
-/// @notice LeanFrameAccount with the instructions of EIP-8141 answered by a FrameModel. Everything else is the
-///         contract's own code.
+/// @notice LeanFrameAccount with its instructions of EIP-8141 and EIP-7851 answered by a FrameModel. Everything
+///         else is the contract's own code.
 contract LeanFrameAccountHarness is LeanFrameAccount {
     FrameModel immutable MODEL;
 
-    constructor(IEntryPoint entryPoint_, FrameModel model) LeanFrameAccount(entryPoint_) {
+    constructor(IEntryPoint entryPoint_, FrameVerifiers memory verifiers, FrameModel model)
+        LeanFrameAccount(entryPoint_, verifiers)
+    {
         MODEL = model;
     }
 
@@ -96,6 +119,10 @@ contract LeanFrameAccountHarness is LeanFrameAccount {
 
     function _approve(uint256 scope) internal override {
         MODEL.approve(scope);
+    }
+
+    function _setSelfDelegate(address delegate) internal override returns (bool) {
+        return MODEL.setSelfDelegate(delegate);
     }
 }
 

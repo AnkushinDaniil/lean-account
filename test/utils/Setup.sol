@@ -58,8 +58,8 @@ abstract contract Setup is Test {
         entryPoint = new EntryPoint();
         leanSphincs = ILeanSphincs(address(new LeanSphincs()));
         leanSphincsProof = _deploy(FrameCode.LEAN_SPHINCS_PROOF);
-        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs, leanSphincsProof);
-        ecdsaVerifier = new EcdsaVerifier(SECP256K1_VERIFIER);
+        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs);
+        ecdsaVerifier = new EcdsaVerifier();
         implementation = new LeanAccount(entryPoint);
         factory = new LeanAccountFactory(implementation, ecdsaVerifier, leanSphincsVerifier);
         counter = new Counter();

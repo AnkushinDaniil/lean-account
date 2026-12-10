@@ -17,23 +17,15 @@ interface ILeanSphincs {
 ///
 /// @dev    It puts the key and the hash in the words that upstream's verifier takes, and asks it: that contract
 ///         answers false to anything that is not a signature.
-///
-///         In a frame transaction the signature is proved by `proofVerifier` (yul/LeanSphincsProof.yul, the same
-///         code as a verifier of PROOF frames), whose key is the Keccak-256 of the public key and whose proof is
-///         the public key, then the signature.
 contract LeanSphincsVerifier is IVerifier {
     ILeanSphincs public immutable leanSphincs;
-    /// @notice The verifier of leanSphincs in PROOF frames (EIP-8141).
-    address public immutable proofVerifier;
 
-    /// @notice There is no code at the address of one of the two verifiers.
-    error NoCode(address at);
+    /// @notice There is no code at the address of the leanSphincs verifier.
+    error NoLeanSphincs();
 
-    constructor(ILeanSphincs leanSphincs_, address proofVerifier_) {
-        require(address(leanSphincs_).code.length != 0, NoCode(address(leanSphincs_)));
-        require(proofVerifier_.code.length != 0, NoCode(proofVerifier_));
+    constructor(ILeanSphincs leanSphincs_) {
+        require(address(leanSphincs_).code.length != 0, NoLeanSphincs());
         leanSphincs = leanSphincs_;
-        proofVerifier = proofVerifier_;
     }
 
     /// @dev A zero root is not a key: it is an argument left unset.
@@ -41,15 +33,10 @@ contract LeanSphincsVerifier is IVerifier {
         return key.length == 36 && bytes18(key[18:]) != 0;
     }
 
-    /// @dev A `bytes18` widens to a word with zeros after it, which is how the verifier takes the two
-    ///      halves of the key; the bytes 32 to 35 of the message are the zeros of `m1`.
+    /// @dev A `bytes18` widens to a word with zeros after it, which is how the verifier takes the two halves of
+    ///      the key; the bytes 32 to 35 of the message are the zeros of `m1`.
     function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external view returns (bool) {
         if (key.length != 36) return false;
         return leanSphincs.verify(bytes18(key[:18]), bytes18(key[18:]), hash, 0, signature);
-    }
-
-    function frameClaim(bytes calldata key) external view returns (address, bytes32) {
-        if (key.length != 36) return (address(0), 0);
-        return (proofVerifier, keccak256(key));
     }
 }
