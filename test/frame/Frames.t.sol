@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
-import {SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
+import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {IVerifier} from "../../src/IVerifier.sol";
@@ -10,7 +9,7 @@ import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
-import {LeanFrameAccount} from "../../src/frame/LeanFrameAccount.sol";
+import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
 import {IFrameVerifier} from "../../src/frame/IFrameVerifier.sol";
 import {FrameModel} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
@@ -73,20 +72,20 @@ contract FramesTest is FrameSetup {
 
     // ------------------------------------------------------------------ helpers
 
-    function _frameAccount(LeanAccount.Signer[] memory signers) internal returns (LeanFrameAccount account) {
-        account = LeanFrameAccount(payable(address(frameFactory.createAccount(signers))));
+    function _frameAccount(LeanFrameOnlyAccount.Signer[] memory signers) internal returns (LeanAccount account) {
+        account = LeanAccount(payable(address(frameFactory.createAccount(signers))));
         vm.deal(address(account), 10 ether);
     }
 
-    function _verify(LeanFrameAccount account, uint256 flags) internal {
+    function _verify(LeanAccount account, uint256 flags) internal {
         _verify(address(account), flags);
     }
 
-    function _verifyReverts(LeanFrameAccount account, uint256 flags, bytes memory err) internal {
+    function _verifyReverts(LeanAccount account, uint256 flags, bytes memory err) internal {
         _verifyReverts(address(account), flags, err);
     }
 
-    function _verifyReverts(LeanFrameAccount account, uint256 flags, bytes4 err) internal {
+    function _verifyReverts(LeanAccount account, uint256 flags, bytes4 err) internal {
         _verifyReverts(address(account), flags, err);
     }
 
@@ -95,7 +94,7 @@ contract FramesTest is FrameSetup {
     /// A frame transaction of a default account: two PROOF frames, the VERIFY frame, a payment.
     function test_frameTransaction() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
@@ -112,13 +111,13 @@ contract FramesTest is FrameSetup {
     /// The claim of every signer, on the signature hash of this transaction, by the verifier its scheme names.
     function test_verifyFrame_needsTheClaimOfEverySigner() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
         bytes32 ecdsaKey = bytes32(uint256(uint160(alice)));
         bytes32 leanSphincsKey = keccak256(_publicKey(key));
         bytes memory noEcdsa =
-            abi.encodeWithSelector(LeanFrameAccount.MissingClaim.selector, 0, SECP256K1_VERIFIER, ecdsaKey);
+            abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, 0, SECP256K1_VERIFIER, ecdsaKey);
         bytes memory noLeanSphincs =
-            abi.encodeWithSelector(LeanFrameAccount.MissingClaim.selector, 1, leanSphincsProof, leanSphincsKey);
+            abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, 1, leanSphincsProof, leanSphincsKey);
 
         // no PROOF frame at all
         bytes32 sigHash = _begin(address(account));
@@ -172,7 +171,7 @@ contract FramesTest is FrameSetup {
     /// A PROOF frame whose signature is not valid makes the transaction invalid: no frame of it runs.
     function test_aProofThatDoesNotHoldInvalidatesTheTransaction() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
         bytes32 sigHash = _begin(address(account));
         bytes memory invalid = abi.encodeWithSelector(FrameModel.Invalid.selector, "a claim does not hold");
 
@@ -195,9 +194,9 @@ contract FramesTest is FrameSetup {
 
     /// The account approves what the frame's flags allow, and those are part of what the signers signed.
     function test_verifyFrame_approvesWhatTheFlagsAllow() public {
-        LeanAccount.Signer[] memory signers = new LeanAccount.Signer[](1);
+        LeanFrameOnlyAccount.Signer[] memory signers = new LeanFrameOnlyAccount.Signer[](1);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
-        LeanFrameAccount account = _frameAccount(signers);
+        LeanAccount account = _frameAccount(signers);
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
@@ -211,19 +210,19 @@ contract FramesTest is FrameSetup {
 
         sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(account, 0, LeanFrameAccount.NothingToApprove.selector);
+        _verifyReverts(account, 0, LeanFrameOnlyAccount.NothingToApprove.selector);
         // the atomic batch flag is not an approval scope
-        _verifyReverts(account, 4, LeanFrameAccount.NothingToApprove.selector);
+        _verifyReverts(account, 4, LeanFrameOnlyAccount.NothingToApprove.selector);
     }
 
     /// One account pays for the transaction of another: each approves its part, on the claims of its own signers.
     function test_anAccountPaysForAnother() public {
         (address bob, uint256 bobKey) = makeAddrAndKey("bob");
-        LeanAccount.Signer[] memory signers = new LeanAccount.Signer[](1);
+        LeanFrameOnlyAccount.Signer[] memory signers = new LeanFrameOnlyAccount.Signer[](1);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
-        LeanFrameAccount sender = _frameAccount(signers);
+        LeanAccount sender = _frameAccount(signers);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(bob));
-        LeanFrameAccount sponsor = _frameAccount(signers);
+        LeanAccount sponsor = _frameAccount(signers);
 
         // the sponsor does not pay without the claim of its signer
         bytes32 sigHash = _begin(address(sender));
@@ -233,7 +232,7 @@ contract FramesTest is FrameSetup {
             sponsor,
             APPROVE_PAYMENT,
             abi.encodeWithSelector(
-                LeanFrameAccount.MissingClaim.selector, 0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob)))
+                LeanFrameOnlyAccount.MissingClaim.selector, 0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob)))
             )
         );
 
@@ -256,7 +255,7 @@ contract FramesTest is FrameSetup {
 
     function test_verifyFrame_onlyInAVerifyFrame() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
         _proveLeanSphincs(key, 0, sigHash);
@@ -265,7 +264,7 @@ contract FramesTest is FrameSetup {
         address[4] memory callers = [address(this), address(account), address(entryPoint), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
-            vm.expectRevert(LeanFrameAccount.NotFrameEntryPoint.selector);
+            vm.expectRevert(LeanFrameOnlyAccount.NotFrameEntryPoint.selector);
             account.verifyFrame();
         }
         assertFalse(model.senderApproved());
@@ -273,21 +272,17 @@ contract FramesTest is FrameSetup {
 
     /// The code of the accounts is not an account: it has no signer, and approves nothing.
     function test_verifyFrame_theImplementationApprovesNothing() public {
-        LeanFrameAccount implementation_ = LeanFrameAccount(payable(address(frameFactory.implementation())));
+        LeanAccount implementation_ = LeanAccount(payable(address(frameFactory.implementation())));
         _begin(address(implementation_));
-        _verifyReverts(implementation_, APPROVE_EXECUTION_AND_PAYMENT, LeanAccount.NoSigners.selector);
+        _verifyReverts(implementation_, APPROVE_EXECUTION_AND_PAYMENT, LeanFrameOnlyAccount.NoSigners.selector);
     }
 
-    function test_verifyFrame_refusesASchemeWithoutAFrameVerifier() public {
-        LeanAccount.Signer[] memory signers = new LeanAccount.Signer[](2);
-        signers[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
-        signers[1] = _signer(new NoFrameVerifier(), "a key");
-        LeanFrameAccount account = _frameAccount(signers);
-        bytes32 sigHash = _begin(address(account));
-        _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(
-            account, APPROVE_EXECUTION_AND_PAYMENT, abi.encodeWithSelector(LeanFrameAccount.NoFrameVerifier.selector, 1)
-        );
+    function test_factory_refusesASchemeWithoutAFrameVerifier() public {
+        LeanFrameOnlyAccount.Signer[] memory signers = new LeanFrameOnlyAccount.Signer[](1);
+        IVerifier verifier = new NoFrameVerifier();
+        signers[0] = _signer(verifier, "a key");
+        vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidKey.selector, verifier, "a key"));
+        frameFactory.createAccount(signers);
     }
 
     // ------------------------------------------------------------------ the signers, by SENDER frames
@@ -296,7 +291,7 @@ contract FramesTest is FrameSetup {
     /// its ECDSA signer. The next transaction needs the leanSphincs claim alone.
     function test_dropEcdsa() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
@@ -304,7 +299,9 @@ contract FramesTest is FrameSetup {
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
         assertTrue(
             _senderFrame(
-                address(account), 0, abi.encodeCall(LeanAccount.removeSigner, (ecdsaVerifier, abi.encodePacked(alice)))
+                address(account),
+                0,
+                abi.encodeCall(LeanFrameOnlyAccount.setSigners, (factory.leanSphincsSigners(key.pkSeed, key.pkRoot)))
             )
         );
         _assertSigners(account, factory.leanSphincsSigners(key.pkSeed, key.pkRoot));
@@ -316,26 +313,39 @@ contract FramesTest is FrameSetup {
         assertEq(recipient.balance, 1 ether);
     }
 
-    /// Adding a signer, as in a user operation: the account calls itself, with the proof of the new key.
-    function test_addSigner() public {
+    /// Adding a signer in Frames also requires a claim under the new key on the canonical transaction hash.
+    function test_setSignersRequiresEveryNewClaim() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
         (address guardian, uint256 guardianKey) = makeAddrAndKey("guardian");
-        bytes memory guardianBytes = abi.encodePacked(guardian);
-        bytes memory proof = _ecdsa(guardianKey, account.addSignerHash(ecdsaVerifier, guardianBytes));
+        LeanFrameOnlyAccount.Signer[] memory next = new LeanFrameOnlyAccount.Signer[](3);
+        LeanFrameOnlyAccount.Signer[] memory current = account.signers();
+        next[0] = current[0];
+        next[1] = current[1];
+        next[2] = _signer(ecdsaVerifier, abi.encodePacked(guardian));
+        bytes memory update = abi.encodeCall(LeanFrameOnlyAccount.setSigners, (next));
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
         _proveLeanSphincs(key, 0, sigHash);
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
-        assertTrue(
-            _senderFrame(
-                address(account), 0, abi.encodeCall(LeanAccount.addSigner, (ecdsaVerifier, guardianBytes, proof))
-            )
-        );
-        assertEq(account.signers().length, 3);
+        assertFalse(_senderFrame(address(account), 0, update), "new signer has not proved possession");
+        _assertSigners(account, current);
 
-        // from then on, three claims
+        sigHash = _begin(address(account));
+        _proveEcdsa(aliceKey, 0, sigHash);
+        _proveLeanSphincs(key, 0, sigHash);
+        _proveEcdsa(guardianKey, 0, sigHash);
+        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
+        assertTrue(_senderFrame(address(account), 0, update));
+        _assertSigners(account, next);
+
+        bytes32 userOpHash = keccak256("user operation after native rotation");
+        bytes memory oldSignature = _hybrid(aliceKey, key, userOpHash);
+        assertEq(_validate(account, userOpHash, oldSignature), SIG_VALIDATION_FAILED);
+        bytes memory newSignature = abi.encodePacked(oldSignature, _pack(_ecdsa(guardianKey, userOpHash)));
+        assertEq(_validate(account, userOpHash, newSignature), SIG_VALIDATION_SUCCESS);
+
         sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
         _proveLeanSphincs(key, 0, sigHash);
@@ -343,44 +353,37 @@ contract FramesTest is FrameSetup {
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
             abi.encodeWithSelector(
-                LeanFrameAccount.MissingClaim.selector, 2, SECP256K1_VERIFIER, bytes32(uint256(uint160(guardian)))
+                LeanFrameOnlyAccount.MissingClaim.selector, 2, SECP256K1_VERIFIER, bytes32(uint256(uint160(guardian)))
             )
         );
-        _proveEcdsa(guardianKey, 0, sigHash);
-        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
-        assertTrue(model.senderApproved());
     }
 
     // ------------------------------------------------------------------ from an account of today
 
-    /// An account of LeanAccount, made today, takes the code of LeanFrameAccount by a user operation its signers
-    /// have signed, and is then an account of frame transactions: same address, same signers.
-    function test_anAccountOfTodayUpgradesToFrameTransactions() public {
+    /// A PQ-only account can use UserOperations before Frames and later alternate between the two transports.
+    function test_pqAccountUsesFramesWithoutMigrationAndKeeps4337() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanAccount.Signer[] memory signers = _hybridSigners(alice, key);
-        LeanAccount today = _aliceAccount(key);
+        LeanFrameOnlyAccount.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        LeanAccount account = _frameAccount(signers);
+        address originalImplementation = account.implementation();
 
-        PackedUserOperation memory op =
-            _selfOp(today, abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (address(frameCode), "")));
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        PackedUserOperation memory op = _pay(account, 1 ether);
+        op.signature = _pack(key.sign(entryPoint.getUserOpHash(op), 0));
         _handle(op);
-
-        LeanFrameAccount account = LeanFrameAccount(payable(address(today)));
-        assertEq(account.implementation(), address(frameCode));
-        _assertSigners(account, signers);
+        assertEq(recipient.balance, 1 ether);
 
         bytes32 sigHash = _begin(address(account));
-        _proveEcdsa(aliceKey, 0, sigHash);
         _proveLeanSphincs(key, 0, sigHash);
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
         assertTrue(_senderFrame(recipient, 1 ether, ""));
-        assertEq(recipient.balance, 1 ether);
-
-        // and still of user operations
-        op = _pay(account, 1 ether);
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        _handle(op);
         assertEq(recipient.balance, 2 ether);
+
+        op = _pay(account, 1 ether);
+        op.signature = _pack(key.sign(entryPoint.getUserOpHash(op), 0));
+        _handle(op);
+        assertEq(recipient.balance, 3 ether);
+        assertEq(account.implementation(), originalImplementation);
+        _assertSigners(account, signers);
     }
 
     // ------------------------------------------------------------------ the claims of the schemes
@@ -414,17 +417,17 @@ contract FramesTest is FrameSetup {
         address proofVerifier = address(new AcceptsEverything());
         ThirdScheme third = new ThirdScheme(proofVerifier);
         bytes32 thirdKey = keccak256("a key");
-        LeanAccount.Signer[] memory signers = new LeanAccount.Signer[](2);
+        LeanFrameOnlyAccount.Signer[] memory signers = new LeanFrameOnlyAccount.Signer[](2);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
         signers[1] = _signer(third, abi.encodePacked(thirdKey));
-        LeanFrameAccount account = _frameAccount(signers);
+        LeanAccount account = _frameAccount(signers);
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
         _verifyReverts(
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
-            abi.encodeWithSelector(LeanFrameAccount.MissingClaim.selector, 1, proofVerifier, thirdKey)
+            abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, 1, proofVerifier, thirdKey)
         );
         model.proofFrame(proofVerifier, thirdKey, 0, "");
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
@@ -436,7 +439,7 @@ contract FramesTest is FrameSetup {
     /// A LeanAccount is a LeanAccount: it validates a user operation of the same signers.
     function test_theSameAccountValidatesUserOperations() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameAccount account = _frameAccount(_hybridSigners(alice, key));
+        LeanAccount account = _frameAccount(_hybridSigners(alice, key));
         assertEq(address(account.entryPoint()), address(entryPoint));
 
         PackedUserOperation memory op = _pay(account, 1 ether);
@@ -456,33 +459,40 @@ contract FramesTest is FrameSetup {
     /// reverts, and the account is a LeanAccount and nothing more.
     function test_withoutFrameTransactions_verifyFrameReverts() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanAccount.Signer[] memory signers = _hybridSigners(alice, key);
-        LeanFrameAccount account = LeanFrameAccount(payable(address(realFactory.createAccount(signers))));
+        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        LeanAccount account = LeanAccount(payable(address(realFactory.createAccount(signers))));
         vm.deal(address(account), 10 ether);
 
         vm.prank(FRAME_ENTRY_POINT);
-        vm.expectRevert(LeanFrameAccount.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
         account.verifyFrame{gas: 500_000}();
 
         bytes32 userOpHash = keccak256("an operation");
         assertEq(_validate(account, userOpHash, _hybrid(aliceKey, key, userOpHash)), SIG_VALIDATION_SUCCESS);
     }
 
-    /// The helper is the code script/yul.py compiled, deployed with the code of the accounts.
-    function test_theHelperIsDeployedWithTheAccount() public {
-        LeanFrameAccount implementation_ = new LeanFrameAccount(entryPoint, _frameVerifiers());
+    /// The shared helper is the exact code compiled by script/yul.py.
+    function test_theAccountUsesTheSharedHelper() public {
+        LeanAccount implementation_ = new LeanAccount(entryPoint, frameHelper);
         address helper = implementation_.frameHelper();
+        assertEq(helper, frameHelper);
         bytes memory creation = FrameCode.FRAME_HELPER;
         bytes memory runtime = helper.code;
-        assertEq(runtime.length, 97);
+        assertEq(runtime.length, 92);
         assertEq(creation.length, runtime.length + 10);
         for (uint256 i = 0; i < runtime.length; i++) {
             assertEq(creation[10 + i], runtime[i]);
         }
         // an account, a proxy to that code, reaches the same helper
-        LeanFrameAccount account =
-            LeanFrameAccount(payable(address(realFactory.createAccount(_hybridSigners(alice, _key("alice"))))));
-        assertEq(account.frameHelper().code, runtime);
+        LeanAccount account =
+            LeanAccount(payable(address(realFactory.createAccount(_hybridSigners(alice, _key("alice"))))));
+        assertEq(account.frameHelper(), frameHelper);
+    }
+
+    function test_theAccountRejectsAnUnrecognizedHelper() public {
+        address otherHelper = address(new AcceptsEverything());
+        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
+        new LeanAccount(entryPoint, otherHelper);
     }
 
     /// The instructions EIP-8141 bans in the validation of a transaction of the public mempool that are never

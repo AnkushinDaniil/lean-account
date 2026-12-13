@@ -6,13 +6,13 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {LeanFrameAccount} from "../../src/frame/LeanFrameAccount.sol";
+import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
-import {LeanFrameAccountHarness} from "./FrameModel.sol";
+import {LeanAccountHarness} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
 
 /// An EOA that delegates to the accounts' code (EIP-7702): to LeanAccount, for user operations, then to
-/// LeanFrameAccount, for frame transactions and to give up its ECDSA key (EIP-7851). The EOA is Alice's address
+/// LeanAccount, for frame transactions and to give up its ECDSA key (EIP-7851). The EOA is Alice's address
 /// with the code of the contract put at it, which is what a delegation makes of an EOA as far as the code can
 /// tell: it runs as the EOA, on the EOA's storage. The delegation itself, and its ECDSA-disabled form, are the
 /// protocol's: the model records what SETSELFDELEGATE was asked for, and nothing here resolves a delegation.
@@ -23,14 +23,14 @@ contract DelegationTest is FrameSetup {
     bytes32 constant LAYOUT_SLOT = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
 
     /// Alice's EOA.
-    LeanFrameAccount account;
+    LeanAccount account;
     /// Her ECDSA key as a signer's key, and as the key of a claim.
     bytes aliceBytes;
     bytes32 aliceWord;
 
     function setUp() public override {
         super.setUp();
-        account = LeanFrameAccount(payable(alice));
+        account = LeanAccount(payable(alice));
         aliceBytes = abi.encodePacked(alice);
         aliceWord = bytes32(uint256(uint160(alice)));
         vm.deal(alice, 10 ether);
@@ -44,18 +44,18 @@ contract DelegationTest is FrameSetup {
     }
 
     /// The signers an EOA gives itself by default: its own ECDSA key, then a leanSphincs key.
-    function _signersOf(LeanSphincsSigner.Key memory key) internal view returns (LeanAccount.Signer[] memory) {
+    function _signersOf(LeanSphincsSigner.Key memory key) internal view returns (LeanFrameOnlyAccount.Signer[] memory) {
         return _hybridSigners(alice, key);
     }
 
     /// The EOA gives itself its signers: a transaction of its ECDSA key, to itself.
     function _initialize(LeanSphincsSigner.Key memory key) internal {
-        LeanAccount.Signer[] memory signers = _signersOf(key);
+        LeanFrameOnlyAccount.Signer[] memory signers = _signersOf(key);
         vm.prank(alice, alice);
-        account.initialize(signers);
+        account.initialize4337(signers);
     }
 
-    /// The EOA with its signers, delegated to LeanFrameAccount (with the model's answers).
+    /// The EOA with its signers, delegated to LeanAccount (with the model's answers).
     function _frameEoa(LeanSphincsSigner.Key memory key) internal {
         _delegate(address(frameCode));
         _initialize(key);
@@ -76,7 +76,7 @@ contract DelegationTest is FrameSetup {
     }
 
     function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(LeanFrameAccount.MissingClaim.selector, signer, verifier, key);
+        return abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, signer, verifier, key);
     }
 
     // ------------------------------------------------------------------ today: an EOA and user operations
@@ -85,16 +85,16 @@ contract DelegationTest is FrameSetup {
     /// address, and takes user operations.
     function test_anEoaDelegatesAndGivesItselfItsSigners() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanAccount.Signer[] memory signers = _signersOf(key);
+        LeanFrameOnlyAccount.Signer[] memory signers = _signersOf(key);
         _delegate(address(implementation));
         assertEq(account.signers().length, 0);
 
         vm.expectEmit(alice);
-        emit LeanAccount.SignerAdded(ecdsaVerifier, aliceBytes);
+        emit LeanFrameOnlyAccount.SignerAdded(ecdsaVerifier, aliceBytes);
         vm.expectEmit(alice);
-        emit LeanAccount.SignerAdded(leanSphincsVerifier, _publicKey(key));
+        emit LeanFrameOnlyAccount.SignerAdded(leanSphincsVerifier, _publicKey(key));
         vm.prank(alice, alice);
-        account.initialize(signers);
+        account.initialize4337(signers);
         _assertSigners(account, signers);
 
         PackedUserOperation memory op = _pay(account, 1 ether);
@@ -106,33 +106,33 @@ contract DelegationTest is FrameSetup {
     /// Nobody else gives an EOA its signers, and it takes them once.
     function test_initialize_ofAnEoaIsByTheEoaAlone() public {
         _delegate(address(implementation));
-        LeanAccount.Signer[] memory signers = _signersOf(_key("alice"));
+        LeanFrameOnlyAccount.Signer[] memory signers = _signersOf(_key("alice"));
         address[4] memory callers = [address(this), address(factory), address(entryPoint), FRAME_ENTRY_POINT];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
             vm.expectRevert(LeanAccount.NotInitializer.selector);
-            account.initialize(signers);
+            account.initialize4337(signers);
         }
         assertEq(account.signers().length, 0);
 
         _initialize(_key("alice"));
         vm.prank(alice, alice);
-        vm.expectRevert(LeanAccount.AlreadyInitialized.selector);
-        account.initialize(signers);
+        vm.expectRevert(LeanFrameOnlyAccount.AlreadyInitialized.selector);
+        account.initialize4337(signers);
     }
 
     /// A proxy takes its signers as it is made, and never after: one made without them stays without.
     function test_initialize_ofAProxyIsWhenItIsMade() public {
-        LeanAccount.Signer[] memory signers = _signersOf(_key("alice"));
+        LeanFrameOnlyAccount.Signer[] memory signers = _signersOf(_key("alice"));
         LeanAccount proxy = LeanAccount(payable(address(new ERC1967Proxy(address(implementation), ""))));
         vm.expectRevert(LeanAccount.NotInitializer.selector);
-        proxy.initialize(signers);
+        proxy.initialize4337(signers);
         vm.prank(address(factory));
         vm.expectRevert(LeanAccount.NotInitializer.selector);
-        proxy.initialize(signers);
+        proxy.initialize4337(signers);
         assertEq(proxy.signers().length, 0);
 
-        bytes memory init = abi.encodeCall(LeanAccount.initialize, (signers));
+        bytes memory init = abi.encodeCall(LeanAccount.initialize4337, (signers));
         proxy = LeanAccount(payable(address(new ERC1967Proxy(address(implementation), init))));
         _assertSigners(proxy, signers);
     }
@@ -175,7 +175,7 @@ contract DelegationTest is FrameSetup {
 
     // ------------------------------------------------------------------ later: the same EOA and frame transactions
 
-    /// The EOA delegates again, to LeanFrameAccount: its signers are where they were, and its frame transactions
+    /// The EOA delegates again, to LeanAccount: its signers are where they were, and its frame transactions
     /// need the signature of each.
     function test_theEoaDelegatesAgainAndKeepsItsSigners() public {
         LeanSphincsSigner.Key memory key = _key("alice");
@@ -208,7 +208,7 @@ contract DelegationTest is FrameSetup {
         _delegate(address(frameCode));
         bytes32 sigHash = _begin(alice);
         _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, LeanAccount.NoSigners.selector);
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, LeanFrameOnlyAccount.NoSigners.selector);
     }
 
     // ------------------------------------------------------------------ giving up ECDSA
@@ -222,8 +222,8 @@ contract DelegationTest is FrameSetup {
 
         _approved(true, key);
         vm.expectEmit(alice);
-        emit LeanFrameAccount.SelfDelegated(address(frameCode));
-        assertTrue(_self(abi.encodeCall(LeanFrameAccount.setSelfDelegate, (address(frameCode)))));
+        emit LeanFrameOnlyAccount.SelfDelegated(address(frameCode));
+        assertTrue(_self(abi.encodeCall(LeanFrameOnlyAccount.setSelfDelegate, (address(frameCode)))));
         assertEq(model.pendingDelegate(alice), address(frameCode), "SETSELFDELEGATE");
 
         // the signers are what they were: both sign, until the account removes one
@@ -231,7 +231,9 @@ contract DelegationTest is FrameSetup {
         _proveLeanSphincs(key, 0, sigHash);
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
         _approved(true, key);
-        assertTrue(_self(abi.encodeCall(LeanAccount.removeSigner, (ecdsaVerifier, aliceBytes))));
+        assertTrue(
+            _self(abi.encodeCall(LeanFrameOnlyAccount.setSigners, (factory.leanSphincsSigners(key.pkSeed, key.pkRoot))))
+        );
         _assertSigners(account, factory.leanSphincsSigners(key.pkSeed, key.pkRoot));
 
         _approved(false, key);
@@ -242,11 +244,11 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, leanSphincsProof, keccak256(_publicKey(key))));
 
         // later, other code for the account
-        LeanFrameAccountHarness other = new LeanFrameAccountHarness(entryPoint, _frameVerifiers(), model);
+        LeanAccountHarness other = new LeanAccountHarness(entryPoint, frameHelper, model);
         _approved(false, key);
         vm.expectEmit(alice);
-        emit LeanFrameAccount.SelfDelegated(address(other));
-        assertTrue(_self(abi.encodeCall(LeanFrameAccount.setSelfDelegate, (address(other)))));
+        emit LeanFrameOnlyAccount.SelfDelegated(address(other));
+        assertTrue(_self(abi.encodeCall(LeanFrameOnlyAccount.setSelfDelegate, (address(other)))));
         assertEq(model.pendingDelegate(alice), address(other));
     }
 
@@ -260,7 +262,7 @@ contract DelegationTest is FrameSetup {
         // no signers
         _begin(alice);
         vm.prank(alice);
-        vm.expectRevert(LeanAccount.NoSigners.selector);
+        vm.expectRevert(LeanFrameOnlyAccount.NoSigners.selector);
         account.setSelfDelegate(address(frameCode));
 
         _initialize(key);
@@ -283,7 +285,7 @@ contract DelegationTest is FrameSetup {
         address[3] memory callers = [address(this), FRAME_ENTRY_POINT, address(entryPoint)];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
-            vm.expectRevert(LeanAccount.NotSelf.selector);
+            vm.expectRevert(LeanFrameOnlyAccount.NotSelf.selector);
             account.setSelfDelegate(address(frameCode));
         }
         // no delegate; an address without code; an EOA that is itself delegated
@@ -291,13 +293,13 @@ contract DelegationTest is FrameSetup {
         vm.etch(bad[2], abi.encodePacked(hex"ef0100", address(frameCode)));
         for (uint256 i = 0; i < bad.length; i++) {
             vm.prank(alice);
-            vm.expectRevert(abi.encodeWithSelector(LeanFrameAccount.InvalidDelegate.selector, bad[i]));
+            vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidDelegate.selector, bad[i]));
             account.setSelfDelegate(bad[i]);
         }
-        // the instruction answers that it changed nothing
+        // the instruction halts and no change is recorded
         model.setRefuseDelegation(true);
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(LeanFrameAccount.InvalidDelegate.selector, address(frameCode)));
+        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
         account.setSelfDelegate(address(frameCode));
         model.setRefuseDelegation(false);
 
@@ -312,24 +314,24 @@ contract DelegationTest is FrameSetup {
         _initialize(key);
 
         vm.prank(alice, alice);
-        vm.expectRevert(LeanFrameAccount.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
         account.setSelfDelegate{gas: 500_000}(address(realFrameCode));
         assertEq(account.signers().length, 2);
 
         vm.prank(FRAME_ENTRY_POINT);
-        vm.expectRevert(LeanFrameAccount.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
         account.verifyFrame{gas: 500_000}();
     }
 
     /// The code is not an account: it has no signers, and takes none.
     function test_theCodeItselfIsNotAnAccount() public {
-        LeanAccount.Signer[] memory signers = _signersOf(_key("alice"));
-        vm.expectRevert(LeanAccount.AlreadyInitialized.selector);
-        frameCode.initialize(signers);
+        LeanFrameOnlyAccount.Signer[] memory signers = _signersOf(_key("alice"));
+        vm.expectRevert(LeanFrameOnlyAccount.AlreadyInitialized.selector);
+        frameCode.initialize4337(signers);
         vm.prank(address(frameCode));
-        vm.expectRevert(LeanAccount.AlreadyInitialized.selector);
-        frameCode.initialize(signers);
+        vm.expectRevert(LeanFrameOnlyAccount.AlreadyInitialized.selector);
+        frameCode.initialize4337(signers);
         _begin(address(frameCode));
-        _verifyReverts(address(frameCode), APPROVE_EXECUTION_AND_PAYMENT, LeanAccount.NoSigners.selector);
+        _verifyReverts(address(frameCode), APPROVE_EXECUTION_AND_PAYMENT, LeanFrameOnlyAccount.NoSigners.selector);
     }
 }

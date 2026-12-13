@@ -4,7 +4,7 @@
     1. the account is made by the initCode of its first user operation, which also makes a payment;
        both signatures, ECDSA and leanSphincs
     2. a payment from the account, now that it exists; both signatures
-    3. the account removes its ECDSA signer (the option to drop ECDSA); both signatures
+    3. the account replaces its signer list with a single leanSphincs signer; both current signatures
     4. a payment with the leanSphincs signature alone
 
 Each user operation is sent to a bundler when BUNDLER_URL is set, and otherwise (or when the bundler refuses it) by
@@ -200,9 +200,15 @@ def main():
         assert account.deployed()
     if account.signer_count() == 2:
         send(account, "2. a payment of 0.0001 ether, with both signatures", pay, 400_000, 150_000, True)
-        remove = cast("calldata", "removeSigner(address,bytes)", account.ecdsa_verifier, account.owner)
+        signers = "[(%s,0x%s)]" % (account.lean_sphincs_verifier, account.pk.hex())
+        digest = call(account.address, "setSignersHash((address,bytes)[])(bytes32)", signers)
+        proof = sphincs.sign(account.sk, bytes.fromhex(digest[2:]) + bytes(4))
+        # Put the proposed signer's proof in a separate transaction to keep the UserOperation below 8 KiB.
+        cast("send", account.address, "proveSigners4337((address,bytes)[],bytes[])", signers,
+             "[0x%s]" % proof.hex(), "--private-key", FUNDER_KEY, "--rpc-url", RPC)
+        rotate = cast("calldata", "setSigners4337((address,bytes)[],bytes[])", signers, "[]")
         send(account, "3. the account removes its ECDSA signer",
-             cast("calldata", "execute(address,uint256,bytes)", account.address, "0", remove), 400_000, 1_000_000, True)
+             cast("calldata", "execute(address,uint256,bytes)", account.address, "0", rotate), 400_000, 1_000_000, True)
         assert account.signer_count() == 1
     send(account, "4. a payment of 0.0001 ether with the leanSphincs signature alone", pay, 400_000, 150_000, False)
     print("\nthe signers of the account now: %s" % call(account.address, "signers()((address,bytes)[])"))

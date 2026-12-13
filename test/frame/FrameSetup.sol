@@ -3,8 +3,8 @@ pragma solidity ^0.8.28;
 
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {Setup} from "../utils/Setup.sol";
-import {LeanFrameAccount} from "../../src/frame/LeanFrameAccount.sol";
-import {FrameModel, LeanFrameAccountHarness, Secp256k1VerifierModel} from "./FrameModel.sol";
+import {LeanAccount} from "../../src/LeanAccount.sol";
+import {FrameModel, LeanAccountHarness, Secp256k1VerifierModel} from "./FrameModel.sol";
 
 /// An account of frame transactions: its VERIFY frame.
 interface IFrameAccount {
@@ -24,27 +24,17 @@ abstract contract FrameSetup is Setup {
 
     FrameModel model;
     uint256 transactions;
-    /// LeanFrameAccount, with its instructions answered by the model.
-    LeanFrameAccountHarness frameCode;
-    /// LeanFrameAccount itself.
-    LeanFrameAccount realFrameCode;
+    /// LeanAccount, with its instructions answered by the model.
+    LeanAccountHarness frameCode;
+    /// LeanAccount itself.
+    LeanAccount realFrameCode;
 
     function setUp() public virtual override {
         super.setUp();
         model = new FrameModel();
         vm.etch(SECP256K1_VERIFIER, address(new Secp256k1VerifierModel()).code);
-        frameCode = new LeanFrameAccountHarness(entryPoint, _frameVerifiers(), model);
-        realFrameCode = new LeanFrameAccount(entryPoint, _frameVerifiers());
-    }
-
-    /// The claims of the two schemes of a default account, as script/DeployFrames.s.sol gives them.
-    function _frameVerifiers() internal view returns (LeanFrameAccount.FrameVerifiers memory) {
-        return LeanFrameAccount.FrameVerifiers({
-            ecdsaVerifier: ecdsaVerifier,
-            secp256k1Verifier: SECP256K1_VERIFIER,
-            leanSphincsVerifier: leanSphincsVerifier,
-            leanSphincsProof: leanSphincsProof
-        });
+        frameCode = new LeanAccountHarness(entryPoint, frameHelper, model);
+        realFrameCode = new LeanAccount(entryPoint, frameHelper);
     }
 
     /// A new frame transaction of `sender`, and its signature hash.

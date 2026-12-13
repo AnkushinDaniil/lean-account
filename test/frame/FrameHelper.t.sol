@@ -4,11 +4,11 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
 
-/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the 97
+/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the 92
 /// bytes the accounts will reach by DELEGATECALL are executed here by an interpreter of the few instructions they
 /// use, which stops on any other. It records the one instruction of EIP-8141 a call executes and its operands as
 /// they are on the stack, and that is what the tests check: the right instruction, with its operands in the
-/// order of the EIPs (ethereum/EIPs master 7dbd3287).
+/// order of the EIPs.
 contract FrameHelperTest is Test {
     uint256 constant TXPARAM = 0xb0;
     uint256 constant FRAMEPARAM = 0xb3;
@@ -17,7 +17,7 @@ contract FrameHelperTest is Test {
     uint256 constant SETSELFDELEGATE = 0xa7;
 
     struct Run {
-        bool success; // the call returned, or ended by STOP or APPROVE
+        bool success; // the call returned or ended successfully
         bytes returned;
         uint256 instruction; // the instruction of EIP-8141 executed (at most one), or 0
         uint256[] operands; // its operands, from the top of the stack
@@ -29,14 +29,14 @@ contract FrameHelperTest is Test {
         bytes memory creation = FrameCode.FRAME_HELPER;
         assertEq(
             bytes10(creation),
-            hex"606180600a5f395ff3fe",
-            "PUSH1 97, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN, INVALID"
+            hex"605c80600a5f395ff3fe",
+            "PUSH1 92, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN, INVALID"
         );
         code = new bytes(creation.length - 10);
         for (uint256 i = 0; i < code.length; i++) {
             code[i] = creation[10 + i];
         }
-        assertEq(code.length, 97);
+        assertEq(code.length, 92);
     }
 
     function _word(bytes memory data, uint256 at) internal pure returns (uint256 word) {
@@ -118,6 +118,10 @@ contract FrameHelperTest is Test {
                     run.success = true;
                     return run;
                 }
+                if (op == SETSELFDELEGATE) {
+                    run.success = run.operands[0] != 0;
+                    return run;
+                }
                 stack[top++] = answer;
                 run.pushed = answer;
             } else {
@@ -173,14 +177,15 @@ contract FrameHelperTest is Test {
         assertEq(run.returned.length, 0);
     }
 
-    /// 0x05: SETSELFDELEGATE(a) of EIP-7851, and what it pushed returned.
-    function testFuzz_setSelfDelegate(uint256 delegate, uint256 answer, uint256 b, uint256 c) public pure {
-        Run memory run = _run(_call(5, delegate, b, c), answer);
-        assertTrue(run.success);
+    /// 0x05: SETSELFDELEGATE(a) of EIP-7851, which ends the call with no data.
+    function testFuzz_setSelfDelegate(address delegate, uint256 b, uint256 c) public pure {
+        uint256 target = uint256(uint160(delegate));
+        Run memory run = _run(_call(5, target, b, c), 0);
+        assertEq(run.success, delegate != address(0));
         assertEq(run.instruction, SETSELFDELEGATE);
         assertEq(run.operands.length, 1);
-        assertEq(run.operands[0], delegate);
-        assertEq(run.returned, abi.encode(answer));
+        assertEq(run.operands[0], target);
+        assertEq(run.returned.length, 0);
     }
 
     /// Anything else reverts, and executes none of these instructions.

@@ -1,245 +1,234 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @title LeanFrameOnlyAccount
-/// @notice The part of LeanFrameAccount that frame transactions (EIP-8141) need, and nothing of ERC-4337: no
-///         user operations, no EntryPoint, no `execute`, no proxy. An EOA delegates to it. The signers are those
-///         of LeanAccount, at the same location, and the rule is the same: every signer. A frame transaction of
-///         this account is one of LeanFrameAccount with the same signers:
-///
-///             one PROOF frame per signer    the claim of its key (`frameClaim`), with a zero message
-///             a VERIFY frame                target the account, data `verifyFrame()`
-///             SENDER frames                 the calls, made by the protocol as the account
-///
-///         The signers are given once and do not change here: there is no `addSigner` and no `removeSigner`. An
-///         account that wants other signers leaves this code for LeanFrameAccount (`setSelfDelegate`), which
-///         finds them where they are.
-///
-/// @dev    It is written for an EVM that has frame transactions. The instructions of EIP-8141 and EIP-7851 are
-///         used as if Solidity had them: they are declared at the end without a body, each standing for the
-///         instruction of its name, so the contract is abstract and what it says is read directly. No helper,
-///         no DELEGATECALL. Until a compiler emits them, the tests answer them from a model of the transaction.
-///
-///         This file imports nothing. What it has in common with the rest is written again here, and the tests
-///         hold the two together: the type of a signer (LeanAccount.Signer), `frameClaim(bytes)` of
-///         IFrameVerifier, and the answers of TokenCallbackHandler.
-///
-///         `initialize` differs from LeanAccount's in one thing: the transaction must prove the claim of every
-///         signer it gives. An EOA comes here by the set-delegate operation of EIP-8141, which ends its ECDSA
-///         key at once, so there is no later `setSelfDelegate` at which the signers would be shown to sign.
-///
-///         Signers that are already in the account's storage, from LeanAccount or LeanFrameAccount, are taken
-///         as they are. If one of them has no claim here (it was given under other verifiers than this code is
-///         deployed with, and its verifier names none), the account validates nothing: see the README for how
-///         to come from LeanFrameAccount without that risk.
-abstract contract LeanFrameOnlyAccount {
-    /// @notice A signer, as LeanAccount stores it: the verifier of its scheme for user operations, and its key.
+import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
+import {IVerifier} from "../IVerifier.sol";
+import {FrameCode} from "./FrameCode.sol";
+import {IFrameVerifier} from "./IFrameVerifier.sol";
+
+/// @notice An account that approves EIP-8141 frames only after every current signer has proved a claim on
+///         the canonical signature hash. The same signer storage is used by the ERC-4337 extension.
+contract LeanFrameOnlyAccount is TokenCallbackHandler {
     struct Signer {
-        address verifier;
+        IVerifier verifier;
         bytes key;
     }
 
-    /// @dev The location of the signers in LeanAccount (ERC-7201, `leanaccount.storage.LeanAccount`).
+    /// @custom:storage-location erc7201:leanaccount.storage.LeanAccount
+    struct Layout {
+        Signer[] signers;
+    }
+
     bytes32 internal constant LAYOUT_SLOT = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
-
-    /// @dev `ENTRY_POINT` of EIP-8141: the caller of a VERIFY frame.
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
-    /// @dev TXPARAM: the signature hash of the transaction, and the index of the frame that runs.
-    uint256 internal constant TX_SIG_HASH = 0x08;
-    uint256 internal constant TX_CURRENT_FRAME_INDEX = 0x0A;
-    /// @dev FRAMEPARAM: the approval the flags of a frame allow.
-    uint256 internal constant FRAME_ALLOWED_SCOPE = 0x06;
+    uint256 private constant TXPARAM_SIG_HASH = 0x08;
+    uint256 private constant TXPARAM_CURRENT_FRAME_INDEX = 0x0a;
+    uint256 private constant FRAMEPARAM_ALLOWED_SCOPE = 0x06;
 
-    /// @dev The two schemes of a default account, as LeanFrameAccount is deployed with them. Their verifiers of
-    ///      user operations are never called here: the addresses say which scheme a signer is of.
-    address private immutable ECDSA_VERIFIER;
-    address private immutable SECP256K1_VERIFIER;
-    address private immutable LEAN_SPHINCS_VERIFIER;
-    address private immutable LEAN_SPHINCS_PROOF;
-    /// @dev This contract, the code the accounts run.
-    address private immutable IMPLEMENTATION = address(this);
+    address internal immutable IMPLEMENTATION = address(this);
+    address public immutable frameHelper;
 
-    event SignerAdded(address indexed verifier, bytes key);
+    event SignerAdded(IVerifier indexed verifier, bytes key);
+    event SignerRemoved(IVerifier indexed verifier, bytes key);
     event SelfDelegated(address indexed delegate);
 
-    /// @notice The account has its signers already.
     error AlreadyInitialized();
-    /// @notice An account has at least one signer.
     error NoSigners();
-    /// @notice An ECDSA key is an address, 20 bytes.
-    error InvalidKey(address verifier, bytes key);
-    /// @notice The list has this signer twice.
-    error DuplicateSigner(address verifier, bytes key);
-    /// @notice The call is not from the account itself.
+    error NotAVerifier(IVerifier verifier);
+    error InvalidKey(IVerifier verifier, bytes key);
+    error DuplicateSigner(IVerifier verifier, bytes key);
     error NotSelf();
-    /// @notice The caller is not the entry point of frame transactions: this is not a VERIFY frame.
     error NotFrameEntryPoint();
-    /// @notice The scheme of this signer has no verifier for frame transactions.
+    error FrameInstructionFailed();
     error NoFrameVerifier(uint256 signer);
-    /// @notice The transaction does not prove this signer's claim on its signature hash.
     error MissingClaim(uint256 signer, address frameVerifier, bytes32 frameKey);
-    /// @notice The flags of the frame allow no approval.
     error NothingToApprove();
-    /// @notice The address is not that of a contract an account can delegate to.
     error InvalidDelegate(address delegate);
 
-    /// @param ecdsaVerifier       the ECDSA verifier of user operations, and
-    /// @param secp256k1Verifier   what proves its signatures in a PROOF frame (`SECP256K1_VERIFIER` of EIP-8141)
-    /// @param leanSphincsVerifier the leanSphincs verifier of user operations, and
-    /// @param leanSphincsProof    what proves its signatures in a PROOF frame
-    ///                            (the four of LeanFrameAccount.FrameVerifiers)
-    constructor(
-        address ecdsaVerifier,
-        address secp256k1Verifier,
-        address leanSphincsVerifier,
-        address leanSphincsProof
-    ) {
-        ECDSA_VERIFIER = ecdsaVerifier;
-        SECP256K1_VERIFIER = secp256k1Verifier;
-        LEAN_SPHINCS_VERIFIER = leanSphincsVerifier;
-        LEAN_SPHINCS_PROOF = leanSphincsProof;
+    /// @param initialSigners The signer list for a standalone account. An empty list creates a delegate
+    ///                       implementation whose own address cannot be initialized later.
+    /// @param frameHelper_ The already deployed opcode helper with the runtime built from yul/FrameHelper.yul.
+    constructor(Signer[] memory initialSigners, address frameHelper_) {
+        bytes memory code = FrameCode.FRAME_HELPER;
+        bytes32 runtimeHash;
+        // The generated creation code has a ten-byte header which copies and returns the runtime.
+        assembly ("memory-safe") {
+            runtimeHash := keccak256(add(add(code, 32), 10), sub(mload(code), 10))
+        }
+        require(frameHelper_.codehash == runtimeHash, FrameInstructionFailed());
+        frameHelper = frameHelper_;
+        if (initialSigners.length != 0) {
+            _checkSigners(initialSigners);
+            _replaceSigners(initialSigners);
+        }
     }
 
-    /// @notice Gives the account its signers, once: a SENDER frame of the account to itself. The transaction
-    ///         proves the claim of each of them on its signature hash, so a key that does not sign is never a
-    ///         signer.
+    /// @notice Initialize an account in a self-call after installing its delegate. Include this call in the
+    ///         same atomic frame batch as the installation, with possession claims from every new signer.
     function initialize(Signer[] calldata signers_) external {
         require(msg.sender == address(this), NotSelf());
-        Signer[] storage list = _signers();
-        require(list.length == 0, AlreadyInitialized());
-        for (uint256 i = 0; i < signers_.length; i++) {
-            address verifier = signers_[i].verifier;
-            bytes calldata key = signers_[i].key;
-            require(verifier != ECDSA_VERIFIER || key.length == 20, InvalidKey(verifier, key));
-            for (uint256 j = 0; j < i; j++) {
-                require(
-                    verifier != signers_[j].verifier || keccak256(key) != keccak256(signers_[j].key),
-                    DuplicateSigner(verifier, key)
-                );
-            }
-            list.push(signers_[i]);
-            emit SignerAdded(verifier, key);
-        }
-        _requireClaims();
+        _requireUninitialized();
+        _checkSigners(signers_);
+        _requireNewClaims(signers_, _sigHash());
+        _replaceSigners(signers_);
     }
 
-    /// @notice The signers, in the order of LeanAccount.
+    /// @notice Replace the signer list in a self-call. The same transaction must prove claims under every
+    ///         current signer and every proposed signer, even when execution has already been approved.
+    function setSigners(Signer[] calldata signers_) external {
+        require(msg.sender == address(this), NotSelf());
+        bytes32 sigHash = _sigHash();
+        _requireCurrentClaims(sigHash);
+        _checkSigners(signers_);
+        _requireNewClaims(signers_, sigHash);
+        _replaceSigners(signers_);
+    }
+
     function signers() external view returns (Signer[] memory) {
         return _signers();
     }
 
-    /// @notice The VERIFY frame of the account: approves what the frame's flags allow (execution, payment or
-    ///         both) if the transaction proves the claim of every signer on its signature hash.
-    /// @dev    Nothing follows the approval. It writes no storage, and reads the account's alone.
-    function verifyFrame() external {
-        require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
-        _requireClaims();
-        uint256 scope = frameparam(txparam(TX_CURRENT_FRAME_INDEX), FRAME_ALLOWED_SCOPE);
-        require(scope != 0, NothingToApprove());
-        approve(scope);
+    function checkSigners(Signer[] calldata signers_) external view {
+        _checkSigners(signers_);
     }
 
-    /// @notice The claim that stands for a signature of the signer (`verifier`, `key`) in a frame transaction, as
-    ///         in LeanFrameAccount: for the two schemes of a default account it is the one this contract was
-    ///         deployed with, and the verifier of another scheme is asked (IFrameVerifier). A zero
-    ///         `frameVerifier`: the scheme has none, and no account here takes such a signer.
-    function frameClaim(address verifier, bytes memory key)
+    /// @notice Approve execution, payment, or both, as requested by the current frame.
+    function verifyFrame() external {
+        require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
+        _requireCurrentClaims(_sigHash());
+        uint256 scope = _allowedScope();
+        require(scope != 0, NothingToApprove());
+        _approve(scope);
+    }
+
+    /// @notice Resolve a signer's Frames claim through its verifier. A valid claim has a nonzero verifier and key.
+    function frameClaim(IVerifier verifier, bytes memory key)
         public
         view
         returns (address frameVerifier, bytes32 frameKey)
     {
-        if (verifier == ECDSA_VERIFIER) {
-            // forge-lint: disable-next-line(unsafe-typecast): an ECDSA key is 20 bytes (EcdsaVerifier.isKey)
-            return (SECP256K1_VERIFIER, bytes32(uint256(uint160(bytes20(key)))));
-        }
-        if (verifier == LEAN_SPHINCS_VERIFIER) return (LEAN_SPHINCS_PROOF, keccak256(key));
-        (bool ok, bytes memory answer) = verifier.staticcall(abi.encodeWithSignature("frameClaim(bytes)", key));
+        (bool ok, bytes memory answer) = address(verifier).staticcall(abi.encodeCall(IFrameVerifier.frameClaim, (key)));
         if (ok && answer.length == 64) return abi.decode(answer, (address, bytes32));
     }
 
-    /// @notice SETSELFDELEGATE of EIP-7851: the account delegates to `delegate`, with its ECDSA key disabled. It
-    ///         is how the account leaves this code, for LeanFrameAccount or any other; the signers stay where
-    ///         they are. The code it leaves for must have this instruction too, or the account never changes
-    ///         its code again. For an EOA that came by EIP-7702 with the signers LeanAccount gave it, whose
-    ///         ECDSA key still works, it is also the end of that key: `implementation()` keeps this code.
-    /// @dev    As in LeanFrameAccount, the claims are tested here again. The instruction ends the call, so the
-    ///         event comes first.
+    /// @notice Redelegate an EOA in a self-call authorized by all current signers. EIP-7851 permanently
+    ///         switches off the EOA's legacy transaction and delegation authority.
     function setSelfDelegate(address delegate) external {
         require(msg.sender == address(this), NotSelf());
-        _requireClaims();
-        // a contract: not nothing, and not a delegation (the code of a contract does not start with 0xef)
+        _requireCurrentClaims(_sigHash());
         bytes memory code = delegate.code;
         require(code.length != 0 && code[0] != 0xef, InvalidDelegate(delegate));
         emit SelfDelegated(delegate);
-        setselfdelegate(delegate);
+        _setSelfDelegate(delegate);
     }
 
-    /// @notice This contract: what `setSelfDelegate` takes to keep the code.
     function implementation() external view returns (address) {
         return IMPLEMENTATION;
     }
 
-    /// @dev Reverts unless the transaction proves, for every signer, its claim on the signature hash.
-    function _requireClaims() private view {
-        Signer[] storage list = _signers();
-        uint256 count = list.length;
-        require(count != 0, NoSigners());
-        bytes32 sigHash = bytes32(txparam(TX_SIG_HASH));
-        for (uint256 i = 0; i < count; i++) {
-            (address frameVerifier, bytes32 frameKey) = frameClaim(list[i].verifier, list[i].key);
-            require(frameVerifier != address(0), NoFrameVerifier(i));
-            require(hasclaim(frameVerifier, frameKey, sigHash), MissingClaim(i, frameVerifier, frameKey));
+    function _requireUninitialized() internal view {
+        require(address(this) != IMPLEMENTATION && _signers().length == 0, AlreadyInitialized());
+    }
+
+    function _checkSigners(Signer[] memory signers_) internal view {
+        require(signers_.length != 0, NoSigners());
+        for (uint256 i = 0; i < signers_.length; i++) {
+            IVerifier verifier = signers_[i].verifier;
+            bytes memory key = signers_[i].key;
+            _checkSigner(verifier, key);
+            bytes32 keyHash = keccak256(key);
+            for (uint256 j = 0; j < i; j++) {
+                require(
+                    address(verifier) != address(signers_[j].verifier) || keyHash != keccak256(signers_[j].key),
+                    DuplicateSigner(verifier, key)
+                );
+            }
         }
     }
 
-    function _signers() private pure returns (Signer[] storage list) {
+    function _checkSigner(IVerifier verifier, bytes memory key) internal view virtual {
+        require(address(verifier).code.length != 0, NotAVerifier(verifier));
+        (address frameVerifier, bytes32 frameKey) = frameClaim(verifier, key);
+        require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
+    }
+
+    function _replaceSigners(Signer[] memory signers_) internal {
+        Layout storage layout = _layout();
+        for (uint256 i = 0; i < layout.signers.length; i++) {
+            Signer storage signer = layout.signers[i];
+            emit SignerRemoved(signer.verifier, signer.key);
+        }
+        delete layout.signers;
+        for (uint256 i = 0; i < signers_.length; i++) {
+            Signer memory signer = signers_[i];
+            layout.signers.push(signer);
+            emit SignerAdded(signer.verifier, signer.key);
+        }
+    }
+
+    function _signers() internal view returns (Signer[] storage list) {
+        return _layout().signers;
+    }
+
+    function _layout() private pure returns (Layout storage layout) {
         assembly ("memory-safe") {
-            list.slot := LAYOUT_SLOT
+            layout.slot := LAYOUT_SLOT
         }
     }
 
-    // ------------------------------------------------------------------ the instructions of EIP-8141 and EIP-7851
-    // Each stands for the instruction of its name. Outside a frame transaction those of EIP-8141 halt.
-
-    /// @dev TXPARAM (0xb0): a field of the transaction.
-    function txparam(uint256 param) internal view virtual returns (uint256);
-
-    /// @dev FRAMEPARAM (0xb3): a field of one frame.
-    function frameparam(uint256 frameIndex, uint256 param) internal view virtual returns (uint256);
-
-    /// @dev HASCLAIM (0xb4): whether a PROOF frame of the transaction proves (verifier, key, message).
-    function hasclaim(address verifier, bytes32 key, bytes32 message) internal view virtual returns (bool);
-
-    /// @dev APPROVE (0xaa): approves with this scope, and ends the frame.
-    function approve(uint256 scope) internal virtual;
-
-    /// @dev SETSELFDELEGATE (0xa7): the account's code is `0xef0101 || delegate` when the frame ends. It ends the
-    ///      call, and halts in an account that is not a delegated EOA.
-    function setselfdelegate(address delegate) internal virtual;
-
-    // ------------------------------------------------------------------ what the account receives
-    // An account with code is asked before a safe transfer of a token, and answers with the selector asked.
-
-    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
-        return 0x150b7a02;
+    function _requireCurrentClaims(bytes32 sigHash) private {
+        Signer[] storage list = _signers();
+        require(list.length != 0, NoSigners());
+        for (uint256 i = 0; i < list.length; i++) {
+            _requireClaim(i, list[i].verifier, list[i].key, sigHash);
+        }
     }
 
-    function onERC1155Received(address, address, uint256, uint256, bytes calldata) external pure returns (bytes4) {
-        return 0xf23a6e61;
+    function _requireNewClaims(Signer[] calldata list, bytes32 sigHash) private {
+        for (uint256 i = 0; i < list.length; i++) {
+            _requireClaim(i, list[i].verifier, list[i].key, sigHash);
+        }
     }
 
-    function onERC1155BatchReceived(address, address, uint256[] calldata, uint256[] calldata, bytes calldata)
-        external
-        pure
-        returns (bytes4)
-    {
-        return 0xbc197c81;
+    function _requireClaim(uint256 index, IVerifier verifier, bytes memory key, bytes32 sigHash) private {
+        (address frameVerifier, bytes32 frameKey) = frameClaim(verifier, key);
+        require(frameVerifier != address(0) && frameKey != bytes32(0), NoFrameVerifier(index));
+        require(_hasClaim(frameVerifier, frameKey, sigHash), MissingClaim(index, frameVerifier, frameKey));
     }
 
-    /// @dev ERC-165: itself, ERC-721's receiver and ERC-1155's.
-    function supportsInterface(bytes4 id) external pure returns (bool) {
-        return id == 0x01ffc9a7 || id == 0x150b7a02 || id == 0x4e2312e0;
+    function _sigHash() internal virtual returns (bytes32) {
+        return _instruction(abi.encodePacked(uint8(1), TXPARAM_SIG_HASH));
     }
 
-    receive() external payable {}
+    function _hasClaim(address verifier, bytes32 key, bytes32 message) internal virtual returns (bool) {
+        return _instruction(abi.encodePacked(uint8(3), uint256(uint160(verifier)), key, message)) == bytes32(uint256(1));
+    }
+
+    function _allowedScope() internal virtual returns (uint256) {
+        bytes32 frame = _instruction(abi.encodePacked(uint8(1), TXPARAM_CURRENT_FRAME_INDEX));
+        return uint256(_instruction(abi.encodePacked(uint8(2), FRAMEPARAM_ALLOWED_SCOPE, frame)));
+    }
+
+    function _approve(uint256 scope) internal virtual {
+        _terminalInstruction(abi.encodePacked(uint8(4), scope));
+    }
+
+    function _setSelfDelegate(address delegate) internal virtual {
+        _terminalInstruction(abi.encodePacked(uint8(5), uint256(uint160(delegate))));
+    }
+
+    function _instruction(bytes memory input) private returns (bytes32) {
+        (bool ok, bytes memory output) = frameHelper.delegatecall(input);
+        require(ok && output.length == 32, FrameInstructionFailed());
+        return abi.decode(output, (bytes32));
+    }
+
+    /// @dev APPROVE and SETSELFDELEGATE return no data when they end the helper call. The enclosing frame
+    ///      must also succeed for the protocol to retain the approval or pending delegation.
+    function _terminalInstruction(bytes memory input) private {
+        (bool ok, bytes memory output) = frameHelper.delegatecall(input);
+        require(ok && output.length == 0, FrameInstructionFailed());
+    }
+
+    receive() external payable virtual {}
 }
