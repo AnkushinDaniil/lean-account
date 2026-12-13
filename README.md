@@ -22,6 +22,7 @@ It comes in two layers:
 | [src/LeanAccountFactory.sol](src/LeanAccountFactory.sol) | makes the account of a list of signers (CREATE2) |
 | [script/Deploy.s.sol](script/Deploy.s.sol) | deploys the above |
 | [src/frame/LeanFrameAccount.sol](src/frame/LeanFrameAccount.sol) | later: the same account, with frame transactions and EIP-7851 |
+| [src/frame/LeanFrameOnlyAccount.sol](src/frame/LeanFrameOnlyAccount.sol) | later: the frame part alone, without ERC-4337, [see below](#frame-transactions-only) |
 | [yul/LeanSphincsProof.yul](yul/LeanSphincsProof.yul) | later: the same verifier, for the PROOF frames of EIP-8141 (generated) |
 | [yul/FrameHelper.yul](yul/FrameHelper.yul) | later: the instructions of EIP-8141 and EIP-7851 the account executes |
 | [script/DeployFrames.s.sol](script/DeployFrames.s.sol) | later: deploys those, on a chain that has the two EIPs |
@@ -161,6 +162,65 @@ instructions, so no frame transaction has run. The tests cover:
 
 Not covered: the encoding of the transaction and its signature hash (there is no tool here to build one), gas
 under the EIP's rules, and anything a client would do differently from the text.
+
+### Frame transactions only
+
+`LeanFrameOnlyAccount` is the part of `LeanFrameAccount` that frame transactions need, for a chain that has them
+and an account that wants nothing else. It is not a `LeanAccount`: it has no user operations, no EntryPoint, no
+`execute`, no proxy and no upgrade. An EOA delegates to it.
+
+It is written for an EVM that has frame transactions, and uses the instructions of EIP-8141 and EIP-7851 as if
+Solidity had them: `hasclaim`, `txparam`, `frameparam`, `approve` and `setselfdelegate` are declared without a
+body, each standing for the instruction of its name. There is no helper and no DELEGATECALL, and what the
+account does is read directly. The price is that the contract is abstract: it cannot be deployed until a compiler
+emits those instructions, and the tests run it with them answered by the model.
+
+The file imports nothing, so it is read alone, with no ERC-4337 code behind it. What it has in common with the
+rest is written again in it: the type of a signer, the call of `IFrameVerifier` and the answers to token
+transfers. A test holds each of these to the original.
+
+What it keeps is what makes it the same account:
+
+- the signers, of the same type at the same location, so either code finds what the other wrote;
+- the rule, every signer, and the claims (`frameClaim`): those of the two schemes it is deployed with, and for
+  another scheme the one its verifier names (`IFrameVerifier`);
+- `verifyFrame()`, so a frame transaction of one is a frame transaction of the other;
+- `setSelfDelegate(delegate)`, by which it leaves for `LeanFrameAccount` or any other code;
+- `signers()`, `implementation()`, and receiving ETH, ERC-721 and ERC-1155.
+
+The signers are given once, by `initialize`, and do not change: there is no `addSigner` and no `removeSigner`.
+An account that wants other signers, or to drop its ECDSA signer, delegates to `LeanFrameAccount` first. The
+signers it starts with can be of any scheme whose verifier names a claim.
+
+An account of `LeanFrameAccount` that comes here keeps its signers, unchecked: if one of them was given under
+other verifiers than this code is deployed with, and its verifier names no claim, nothing validates any more. To
+come safely, the `SENDER` frame with `setSelfDelegate(LeanFrameOnlyAccount)` is followed, in one atomic batch,
+by a `SENDER` frame with `setSelfDelegate(implementation())`: it runs in the new code, which tests the claims of
+its signers, and a failure undoes the first. In the other direction, an account leaves only for code that has
+`SETSELFDELEGATE` itself (`LeanFrameAccount`, not `LeanAccount`), or it never changes its code again.
+
+`initialize` is stricter than `LeanAccount`'s: it is a call of the account to itself in a frame transaction that
+proves the claim of every signer it gives. An EOA without code comes here by the set-delegate operation of
+EIP-8141, which ends its ECDSA key at once; no `setSelfDelegate` follows at which the signers would be shown to
+sign. The transaction of an EOA that becomes this account:
+
+| frame | mode | target | data |
+|---|---|---|---|
+| 0 | PROOF | `SECP256K1_VERIFIER` | the claim of the EOA's ECDSA key |
+| 1 | PROOF | `LeanSphincsProof` | the claim of the leanSphincs key |
+| 2 | VERIFY | the account | none: the default code approves on the ECDSA claim |
+| 3 | SENDER | the account | the set-delegate operation, to `LeanFrameOnlyAccount` |
+| 4 | SENDER | the account | `initialize(signers)` |
+
+Frames 3 and 4 are one atomic batch: an account delegated and left without signers would be lost. If the
+account has signers from an earlier delegation to `LeanAccount`, `initialize` reverts and the batch is undone.
+
+With the default signers, frame 4 and every later transaction need the secp256k1 claim of an account whose
+ECDSA key the protocol has disabled. `HASCLAIM` does not look at the account's code, so the claim holds; the EIP
+advises a wallet not to depend on it. `LeanFrameAccount` after `setSelfDelegate` is in the same position.
+
+[test/frame/FrameOnly.t.sol](test/frame/FrameOnly.t.sol) runs it on the same model as `LeanFrameAccount`; the
+default code and the set-delegate operation are the protocol's and are not modelled.
 
 ## EOAs: delegation and EIP-7851
 
