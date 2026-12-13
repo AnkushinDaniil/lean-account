@@ -37,6 +37,7 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
     error NotAVerifier(IVerifier verifier);
     error InvalidKey(IVerifier verifier, bytes key);
     error DuplicateSigner(IVerifier verifier, bytes key);
+    error DuplicateFrameClaim(address frameVerifier, bytes32 frameKey);
     error NotSelf();
     error NotFrameEntryPoint();
     error FrameInstructionFailed();
@@ -45,43 +46,32 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
     error NothingToApprove();
     error InvalidDelegate(address delegate);
 
+    modifier onlySelf() {
+        require(msg.sender == address(this), NotSelf());
+        _;
+    }
+
     /// @param initialSigners The signer list for a standalone account. An empty list creates a delegate
     ///                       implementation whose own address cannot be initialized later.
     /// @param frameHelper_ The already deployed opcode helper with the runtime built from yul/FrameHelper.yul.
     constructor(Signer[] memory initialSigners, address frameHelper_) {
-        bytes memory code = FrameCode.FRAME_HELPER;
-        bytes32 runtimeHash;
-        // The generated creation code has a ten-byte header which copies and returns the runtime.
-        assembly ("memory-safe") {
-            runtimeHash := keccak256(add(add(code, 32), 10), sub(mload(code), 10))
-        }
-        require(frameHelper_.codehash == runtimeHash, FrameInstructionFailed());
+        require(frameHelper_.codehash == keccak256(FrameCode.FRAME_HELPER_RUNTIME), FrameInstructionFailed());
         frameHelper = frameHelper_;
-        if (initialSigners.length != 0) {
-            _checkSigners(initialSigners);
-            _replaceSigners(initialSigners);
-        }
+        if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
 
     /// @notice Initialize an account in a self-call after installing its delegate. Include this call in the
     ///         same atomic frame batch as the installation, with possession claims from every new signer.
-    function initialize(Signer[] calldata signers_) external {
-        require(msg.sender == address(this), NotSelf());
+    function initialize(Signer[] calldata signers_) external onlySelf {
         _requireUninitialized();
-        _checkSigners(signers_);
-        _requireNewClaims(signers_, _sigHash());
-        _replaceSigners(signers_);
+        _setFrameSigners(signers_, _sigHash());
     }
 
     /// @notice Replace the signer list in a self-call. The same transaction must prove claims under every
     ///         current signer and every proposed signer, even when execution has already been approved.
-    function setSigners(Signer[] calldata signers_) external {
-        require(msg.sender == address(this), NotSelf());
-        bytes32 sigHash = _sigHash();
-        _requireCurrentClaims(sigHash);
-        _checkSigners(signers_);
-        _requireNewClaims(signers_, sigHash);
-        _replaceSigners(signers_);
+    function setSigners(Signer[] calldata signers_) external onlySelf {
+        bytes32 sigHash = _requireCurrentClaims();
+        _setFrameSigners(signers_, sigHash);
     }
 
     function signers() external view returns (Signer[] memory) {
@@ -95,7 +85,7 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
     /// @notice Approve execution, payment, or both, as requested by the current frame.
     function verifyFrame() external {
         require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
-        _requireCurrentClaims(_sigHash());
+        _requireCurrentClaims();
         uint256 scope = _allowedScope();
         require(scope != 0, NothingToApprove());
         _approve(scope);
@@ -113,9 +103,8 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
 
     /// @notice Redelegate an EOA in a self-call authorized by all current signers. EIP-7851 permanently
     ///         switches off the EOA's legacy transaction and delegation authority.
-    function setSelfDelegate(address delegate) external {
-        require(msg.sender == address(this), NotSelf());
-        _requireCurrentClaims(_sigHash());
+    function setSelfDelegate(address delegate) external onlySelf {
+        _requireCurrentClaims();
         bytes memory code = delegate.code;
         require(code.length != 0 && code[0] != 0xef, InvalidDelegate(delegate));
         emit SelfDelegated(delegate);
@@ -130,25 +119,49 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
         require(address(this) != IMPLEMENTATION && _signers().length == 0, AlreadyInitialized());
     }
 
-    function _checkSigners(Signer[] memory signers_) internal view {
-        require(signers_.length != 0, NoSigners());
-        for (uint256 i = 0; i < signers_.length; i++) {
-            IVerifier verifier = signers_[i].verifier;
-            bytes memory key = signers_[i].key;
-            _checkSigner(verifier, key);
-            bytes32 keyHash = keccak256(key);
-            for (uint256 j = 0; j < i; j++) {
-                require(
-                    address(verifier) != address(signers_[j].verifier) || keyHash != keccak256(signers_[j].key),
-                    DuplicateSigner(verifier, key)
-                );
-            }
+    function _setInitialSigners(Signer[] memory list) internal {
+        _checkSigners(list);
+        _replaceSigners(list);
+    }
+
+    function _checkSigners(Signer[] memory list) internal view {
+        require(list.length != 0, NoSigners());
+        for (uint256 i = 0; i < list.length; i++) {
+            _checkSigner(list, i);
         }
     }
 
-    function _checkSigner(IVerifier verifier, bytes memory key) internal view virtual {
+    /// @dev Resolve once so native signer changes can also check the corresponding claim.
+    function _checkSigner(Signer[] memory list, uint256 i)
+        private
+        view
+        returns (address frameVerifier, bytes32 frameKey)
+    {
+        IVerifier verifier = list[i].verifier;
+        bytes memory key = list[i].key;
+        (frameVerifier, frameKey) = _checkKey(verifier, key);
+        bytes32 keyHash = keccak256(key);
+        for (uint256 j = 0; j < i; j++) {
+            require(
+                address(verifier) != address(list[j].verifier) || keyHash != keccak256(list[j].key),
+                DuplicateSigner(verifier, key)
+            );
+            (address previousVerifier, bytes32 previousKey) = frameClaim(list[j].verifier, list[j].key);
+            require(
+                frameVerifier != previousVerifier || frameKey != previousKey,
+                DuplicateFrameClaim(frameVerifier, frameKey)
+            );
+        }
+    }
+
+    function _checkKey(IVerifier verifier, bytes memory key)
+        internal
+        view
+        virtual
+        returns (address frameVerifier, bytes32 frameKey)
+    {
         require(address(verifier).code.length != 0, NotAVerifier(verifier));
-        (address frameVerifier, bytes32 frameKey) = frameClaim(verifier, key);
+        (frameVerifier, frameKey) = frameClaim(verifier, key);
         require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
     }
 
@@ -158,10 +171,9 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
             Signer storage signer = layout.signers[i];
             emit SignerRemoved(signer.verifier, signer.key);
         }
-        delete layout.signers;
+        layout.signers = signers_;
         for (uint256 i = 0; i < signers_.length; i++) {
             Signer memory signer = signers_[i];
-            layout.signers.push(signer);
             emit SignerAdded(signer.verifier, signer.key);
         }
     }
@@ -176,23 +188,28 @@ contract LeanFrameOnlyAccount is TokenCallbackHandler {
         }
     }
 
-    function _requireCurrentClaims(bytes32 sigHash) private {
+    function _requireCurrentClaims() private returns (bytes32 sigHash) {
+        sigHash = _sigHash();
         Signer[] storage list = _signers();
         require(list.length != 0, NoSigners());
         for (uint256 i = 0; i < list.length; i++) {
-            _requireClaim(i, list[i].verifier, list[i].key, sigHash);
+            Signer storage signer = list[i];
+            (address verifier, bytes32 key) = frameClaim(signer.verifier, signer.key);
+            require(verifier != address(0) && key != bytes32(0), NoFrameVerifier(i));
+            _requireClaim(i, verifier, key, sigHash);
         }
     }
 
-    function _requireNewClaims(Signer[] calldata list, bytes32 sigHash) private {
+    function _setFrameSigners(Signer[] memory list, bytes32 sigHash) private {
+        require(list.length != 0, NoSigners());
         for (uint256 i = 0; i < list.length; i++) {
-            _requireClaim(i, list[i].verifier, list[i].key, sigHash);
+            (address verifier, bytes32 key) = _checkSigner(list, i);
+            _requireClaim(i, verifier, key, sigHash);
         }
+        _replaceSigners(list);
     }
 
-    function _requireClaim(uint256 index, IVerifier verifier, bytes memory key, bytes32 sigHash) private {
-        (address frameVerifier, bytes32 frameKey) = frameClaim(verifier, key);
-        require(frameVerifier != address(0) && frameKey != bytes32(0), NoFrameVerifier(index));
+    function _requireClaim(uint256 index, address frameVerifier, bytes32 frameKey, bytes32 sigHash) private {
         require(_hasClaim(frameVerifier, frameKey, sigHash), MissingClaim(index, frameVerifier, frameKey));
     }
 

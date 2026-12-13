@@ -58,10 +58,11 @@ contract LeanAccountFactory {
     /// @dev    Returns the account when it exists, so the same `initCode` works before and after deployment. Its
     ///         signers and its code may have changed since.
     function createAccount(LeanFrameOnlyAccount.Signer[] calldata signers) external returns (LeanAccount account) {
-        address predicted = _predict(signers);
+        bytes memory initialization = _init(signers);
+        address predicted = _predict(initialization);
         if (predicted.code.length != 0) return LeanAccount(payable(predicted));
         // the proxy gives itself its signers as it is made
-        account = LeanAccount(payable(address(new ERC1967Proxy{salt: 0}(address(implementation), _init(signers)))));
+        account = LeanAccount(payable(address(new ERC1967Proxy{salt: 0}(address(implementation), initialization))));
         emit AccountCreated(address(account));
     }
 
@@ -69,16 +70,16 @@ contract LeanAccountFactory {
     ///         (LeanFrameOnlyAccount.checkSigners).
     function getAddress(LeanFrameOnlyAccount.Signer[] calldata signers) external view returns (address) {
         implementation.checkSigners(signers);
-        return _predict(signers);
+        return _predict(_init(signers));
     }
 
     function _init(LeanFrameOnlyAccount.Signer[] calldata signers) private pure returns (bytes memory) {
         return abi.encodeCall(LeanAccount.initialize4337, (signers));
     }
 
-    function _predict(LeanFrameOnlyAccount.Signer[] calldata signers) private view returns (address) {
+    function _predict(bytes memory initialization) private view returns (address) {
         bytes memory creationCode =
-            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), _init(signers)));
+            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), initialization));
         return Create2.computeAddress(0, keccak256(creationCode));
     }
 }

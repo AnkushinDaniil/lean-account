@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Script, console} from "forge-std/Script.sol";
+import {console} from "forge-std/console.sol";
 import {FrameCode} from "../src/frame/FrameCode.sol";
 import {LeanFrameOnlyAccount} from "../src/frame/LeanFrameOnlyAccount.sol";
+import {DeterministicDeploy} from "./DeterministicDeploy.sol";
 
-/// Deploys the shared helper and the Frames-only implementation for EOA delegation. For a standalone account,
-/// pass a nonempty signer list and the deployed helper into the constructor. A native deployment frame can
-/// use a generic CREATE2 deployer to install this standalone account at the transaction's sender address.
-contract DeployFrames is Script {
+/// Deploys or reuses the shared Frame helper and the blank Frames-only implementation for EOA delegation.
+/// A standalone account instead takes a nonempty signer list and the deployed helper in its constructor.
+contract DeployFrames is DeterministicDeploy {
     function run() external returns (address frameAccount) {
         vm.startBroadcast();
         address frameHelper = _create2(FrameCode.FRAME_HELPER);
@@ -20,12 +20,5 @@ contract DeployFrames is Script {
         vm.stopBroadcast();
         console.log("FrameHelper", frameHelper);
         console.log("LeanFrameOnlyAccount", frameAccount);
-    }
-
-    function _create2(bytes memory initCode) internal returns (address deployed) {
-        deployed = vm.computeCreate2Address(0, keccak256(initCode), CREATE2_FACTORY);
-        if (deployed.code.length != 0) return deployed;
-        (bool ok,) = CREATE2_FACTORY.call(abi.encodePacked(bytes32(0), initCode));
-        require(ok && deployed.code.length != 0, "deployment failed");
     }
 }

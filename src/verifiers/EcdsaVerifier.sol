@@ -6,8 +6,8 @@ import {IVerifier} from "../IVerifier.sol";
 import {IFrameVerifier} from "../frame/IFrameVerifier.sol";
 
 /// @title EcdsaVerifier
-/// @notice ECDSA over secp256k1, Ethereum's. The key is an address, 20 bytes; the signature is `r || s || v`, 65
-///         bytes, of the hash itself (no prefix), with `s` in the lower half of the curve order.
+/// @notice The key is a 20-byte Ethereum address. ERC-4337 uses `r || s || v` with v = 27 or 28
+///         over the unprefixed hash. The Frames proof verifier uses `v || r || s` with v = 0 or 1.
 contract EcdsaVerifier is IVerifier, IFrameVerifier {
     /// @dev The protocol verifier address in the EIP-8141 draft.
     address private constant SECP256K1_FRAME_VERIFIER = address(0x81a1);

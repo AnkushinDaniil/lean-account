@@ -24,24 +24,14 @@ contract DelegationTest is FrameSetup {
 
     /// Alice's EOA.
     LeanAccount account;
-    /// Her ECDSA key as a signer's key, and as the key of a claim.
-    bytes aliceBytes;
-    bytes32 aliceWord;
 
     function setUp() public override {
         super.setUp();
         account = LeanAccount(payable(alice));
-        aliceBytes = abi.encodePacked(alice);
-        aliceWord = bytes32(uint256(uint160(alice)));
         vm.deal(alice, 10 ether);
     }
 
     // ------------------------------------------------------------------ helpers
-
-    /// The EOA delegates to `code_`.
-    function _delegate(address code_) internal {
-        vm.etch(alice, code_.code);
-    }
 
     /// The signers an EOA gives itself by default: its own ECDSA key, then a leanSphincs key.
     function _signersOf(LeanSphincsSigner.Key memory key) internal view returns (LeanFrameOnlyAccount.Signer[] memory) {
@@ -64,19 +54,13 @@ contract DelegationTest is FrameSetup {
     /// A frame transaction of the account, proved by its ECDSA key (when `ecdsa`) and by `key`, with its VERIFY
     /// frame run. Returns its signature hash.
     function _approved(bool ecdsa, LeanSphincsSigner.Key memory key) internal returns (bytes32 sigHash) {
-        sigHash = _begin(alice);
-        if (ecdsa) _proveEcdsa(aliceKey, 0, sigHash);
-        _proveLeanSphincs(key, 0, sigHash);
+        sigHash = _proved(ecdsa, key);
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
     }
 
     /// A SENDER frame by which the account calls itself.
     function _self(bytes memory data) internal returns (bool ok) {
         return _senderFrame(alice, 0, data);
-    }
-
-    function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, signer, verifier, key);
     }
 
     // ------------------------------------------------------------------ today: an EOA and user operations
@@ -170,7 +154,7 @@ contract DelegationTest is FrameSetup {
         _initialize(_key("alice"));
         vm.prank(alice, alice);
         vm.expectRevert(UUPSUpgradeable.UUPSUnauthorizedCallContext.selector);
-        account.upgradeToAndCall(address(realFrameCode), "");
+        account.upgradeToAndCall(address(frameCode), "");
     }
 
     // ------------------------------------------------------------------ later: the same EOA and frame transactions
@@ -310,12 +294,12 @@ contract DelegationTest is FrameSetup {
     /// the account its signers by an ordinary transaction, and cannot disable itself by one.
     function test_anOrdinaryTransactionCannotDisableEcdsa() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        _delegate(address(realFrameCode));
+        _delegate(address(implementation));
         _initialize(key);
 
         vm.prank(alice, alice);
         vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
-        account.setSelfDelegate{gas: 500_000}(address(realFrameCode));
+        account.setSelfDelegate{gas: 500_000}(address(implementation));
         assertEq(account.signers().length, 2);
 
         vm.prank(FRAME_ENTRY_POINT);

@@ -2,10 +2,10 @@
 pragma solidity ^0.8.28;
 
 /// @title IFrameVerifier
-/// @notice What the verifier of a scheme (IVerifier) may also say, for frame transactions (EIP-8141): the claim
-///         that stands for a signature under one of its keys.
+/// @notice Maps an account key to the claim checked by EIP-8141 HASCLAIM.
+///         The PROOF frame performs signature verification.
 interface IFrameVerifier {
-    /// @notice The claim of a signature under `key`: a PROOF frame whose verifier is `frameVerifier` and whose
-    ///         key is `frameKey` proves it. A zero `frameVerifier`: none.
+    /// @notice Return the proof verifier and claim key, or (0, 0) for an unsupported key.
+    ///         The account requires both fields to be nonzero.
     function frameClaim(bytes calldata key) external view returns (address frameVerifier, bytes32 frameKey);
 }

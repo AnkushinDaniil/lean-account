@@ -51,37 +51,23 @@ contract FrameOnlyTest is FrameSetup {
 
     LeanFrameOnlyAccountHarness onlyCode;
     LeanFrameOnlyAccount account;
-    bytes aliceBytes;
-    bytes32 aliceWord;
 
     function setUp() public override {
         super.setUp();
         onlyCode = new LeanFrameOnlyAccountHarness(new LeanFrameOnlyAccount.Signer[](0), frameHelper, model);
         account = LeanFrameOnlyAccount(payable(alice));
-        aliceBytes = abi.encodePacked(alice);
-        aliceWord = bytes32(uint256(uint160(alice)));
         vm.deal(alice, 10 ether);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    function _delegate(address code_) internal {
-        vm.etch(alice, code_.code);
-    }
-
-    /// A frame transaction of Alice with the claims of her ECDSA key (when `ecdsa`) and of `key`.
-    function _proved(bool ecdsa, LeanSphincsSigner.Key memory key) internal returns (bytes32 sigHash) {
-        sigHash = _begin(alice);
-        if (ecdsa) _proveEcdsa(aliceKey, 0, sigHash);
-        _proveLeanSphincs(key, 0, sigHash);
-    }
-
-    /// The VERIFY frame of an EOA without code: the default code of EIP-8141 approves on the ECDSA claim. The
-    /// default code is the protocol's and is not modelled; this records its approval.
-    function _defaultCodeApproves(address sender) internal {
+    /// Model default-code approval and delegation, then run the real initializer as the sender.
+    function _installDelegate(address sender, address delegate, LeanFrameOnlyAccount.Signer[] memory signers) internal {
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
         vm.prank(sender);
         model.approve(APPROVE_EXECUTION_AND_PAYMENT);
+        vm.etch(sender, delegate.code);
+        assertTrue(_senderFrame(sender, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (signers))));
     }
 
     /// The transaction by which an EOA becomes this account: both claims, the approval of the default code, the
@@ -92,13 +78,7 @@ contract FrameOnlyTest is FrameSetup {
     {
         signers = _hybridSigners(alice, key);
         _proved(true, key);
-        _defaultCodeApproves(alice);
-        _delegate(address(onlyCode));
-        assertTrue(_senderFrame(alice, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (signers))));
-    }
-
-    function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, signer, verifier, key);
+        _installDelegate(alice, address(onlyCode), signers);
     }
 
     // ------------------------------------------------------------------ an EOA becomes the account
@@ -133,9 +113,7 @@ contract FrameOnlyTest is FrameSetup {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanFrameOnlyAccount.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
         _proved(true, key);
-        _defaultCodeApproves(alice);
-        _delegate(address(onlyCode));
-        assertTrue(_senderFrame(alice, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (signers))));
+        _installDelegate(alice, address(onlyCode), signers);
 
         _proved(false, key);
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
@@ -155,9 +133,7 @@ contract FrameOnlyTest is FrameSetup {
         bytes32 digest = _begin(bob);
         _proveEcdsa(bobEcdsaKey, 0, digest);
         _proveLeanSphincs(original, 0, digest);
-        _defaultCodeApproves(bob);
-        vm.etch(bob, address(onlyCode).code);
-        assertTrue(_senderFrame(bob, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (initial))));
+        _installDelegate(bob, address(onlyCode), initial);
 
         bytes memory rotate = abi.encodeCall(LeanFrameOnlyAccount.setSigners, (updated));
         digest = _begin(bob);
@@ -206,6 +182,30 @@ contract FrameOnlyTest is FrameSetup {
         assertEq(recipient.balance, 1 ether);
     }
 
+    function test_danRotatesSignersWithoutRedelegating() public {
+        LeanSphincsSigner.Key memory original = _key("dan");
+        LeanSphincsSigner.Key memory replacement = _key("dan replacement");
+        LeanFrameOnlyAccount.Signer[] memory initial = factory.leanSphincsSigners(original.pkSeed, original.pkRoot);
+        LeanFrameOnlyAccount.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        LeanFrameOnlyAccount danAccount = new LeanFrameOnlyAccountHarness(initial, frameHelper, model);
+        address dan = address(danAccount);
+        bytes32 codeHash = dan.codehash;
+        model.setRefuseDelegation(true); // A deployed contract cannot use SETSELFDELEGATE.
+
+        bytes32 digest = _begin(dan);
+        _proveLeanSphincs(original, 0, digest);
+        _proveLeanSphincs(replacement, 0, digest);
+        _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
+        assertTrue(_senderFrame(dan, 0, abi.encodeCall(LeanFrameOnlyAccount.setSigners, (next))));
+        assertEq(dan.codehash, codeHash);
+        _assertSigners(danAccount, next);
+
+        _proveLeanSphincs(original, 0, _begin(dan));
+        _verifyReverts(dan, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, leanSphincsProof, keccak256(next[0].key)));
+        _proveLeanSphincs(replacement, 0, _begin(dan));
+        _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
+    }
+
     function test_constructorRequiresThePinnedFrameHelper() public {
         LeanFrameOnlyAccount.Signer[] memory noSigners = new LeanFrameOnlyAccount.Signer[](0);
         vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
@@ -225,10 +225,7 @@ contract FrameOnlyTest is FrameSetup {
         bytes32 digest = _begin(carter);
         _proveEcdsa(carterEcdsaKey, 0, digest);
         _proveLeanSphincs(key, 0, digest);
-        _defaultCodeApproves(carter);
-        // Cancun cannot dispatch an EIP-7851 marker. Use the delegate's runtime at the original EOA address.
-        vm.etch(carter, address(frameCode).code);
-        assertTrue(_senderFrame(carter, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (initial))));
+        _installDelegate(carter, address(frameCode), initial);
         _assertSigners(carterAccount, initial);
 
         PackedUserOperation memory op = _pay(carterAccount, 1 ether);

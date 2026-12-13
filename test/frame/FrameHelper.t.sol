@@ -4,8 +4,8 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
 
-/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the 92
-/// bytes the accounts will reach by DELEGATECALL are executed here by an interpreter of the few instructions they
+/// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the
+/// runtime the accounts will reach by DELEGATECALL is executed here by an interpreter of the few instructions they
 /// use, which stops on any other. It records the one instruction of EIP-8141 a call executes and its operands as
 /// they are on the stack, and that is what the tests check: the right instruction, with its operands in the
 /// order of the EIPs.
@@ -24,21 +24,6 @@ contract FrameHelperTest is Test {
         uint256 pushed; // what it pushed
     }
 
-    /// The runtime code: the creation code is ten bytes that return what follows them.
-    function _runtime() internal pure returns (bytes memory code) {
-        bytes memory creation = FrameCode.FRAME_HELPER;
-        assertEq(
-            bytes10(creation),
-            hex"605c80600a5f395ff3fe",
-            "PUSH1 92, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN, INVALID"
-        );
-        code = new bytes(creation.length - 10);
-        for (uint256 i = 0; i < code.length; i++) {
-            code[i] = creation[10 + i];
-        }
-        assertEq(code.length, 92);
-    }
-
     function _word(bytes memory data, uint256 at) internal pure returns (uint256 word) {
         for (uint256 i = 0; i < 32; i++) {
             word = (word << 8) | (at + i < data.length ? uint8(data[at + i]) : 0);
@@ -47,7 +32,7 @@ contract FrameHelperTest is Test {
 
     /// The helper's code on `data`. `answer` is what an instruction of EIP-8141 pushes.
     function _run(bytes memory data, uint256 answer) internal pure returns (Run memory run) {
-        bytes memory code = _runtime();
+        bytes memory code = FrameCode.FRAME_HELPER_RUNTIME;
         uint256[] memory stack = new uint256[](16);
         uint256 top = 0; // the number of items
         bytes memory memory_ = new bytes(64);
@@ -205,7 +190,7 @@ contract FrameHelperTest is Test {
 
     /// Every instruction of the code, in a line: nothing that stores, calls, logs or creates.
     function test_theCodeIsOnlyWhatItShouldBe() public pure {
-        bytes memory code = _runtime();
+        bytes memory code = FrameCode.FRAME_HELPER_RUNTIME;
         uint256[256] memory count;
         for (uint256 i = 0; i < code.length; i++) {
             uint8 op = uint8(code[i]);

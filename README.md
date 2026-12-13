@@ -10,16 +10,35 @@ layout and authorization rule. Every active signer must authorize an operation.
 | [`LeanAccount`](src/LeanAccount.sol) | ERC-4337 v0.9 and Frames | ERC-1967 proxy created by [`LeanAccountFactory`](src/LeanAccountFactory.sol), or as the delegate for an existing EOA |
 
 A signer is an `(IVerifier verifier, bytes key)` pair. The account stores signers in order in its own ERC-7201
-storage. A wallet can use the factory's `leanSphincsSigners(pkSeed, pkRoot)` helper for a single PQ signer, or
+storage. On a dual account, `setSigners` and `setSigners4337` replace the **same** list returned by `signers()`.
+The next validation on either path uses the updated list.
+
+A wallet can use the factory's `leanSphincsSigners(pkSeed, pkRoot)` helper for a single PQ signer, or
 `hybridSigners(owner, pkSeed, pkRoot)` for ECDSA **and** leanSPHINCS. The helpers return the same
 `LeanFrameOnlyAccount.Signer[]` type for either profile and can be replaced by wallet-side encoding. The account
 routes verification through the selected adapters.
+
+Each adapter must map the key to a Frames claim with `frameClaim`. A `LeanAccount` adapter must also
+implement `isKey` and `verify` for the same signing authority. This applies even before Frames activates.
+`checkSigners` checks the mapping, rejects duplicate Frame claims and, on a dual account, checks key eligibility.
+It cannot establish that the two paths authenticate the same key or that the network supports the chosen proof
+verifier. An adapter and its selected proof verifier are part of the account's signing authority: a permissive
+or changeable verifier can bypass the intended signer policy or lock the account.
 
 The hybrid policy requires both signatures on every operation. It can tolerate a forgery in one scheme while the
 other remains sound and required. Losing any required key leaves the account unable to authorize a signer
 change. The contracts have no recovery threshold or ERC-1271 message validation.
 
 ## Four account flows
+
+| User | Deployment | Rotate signers | Change implementation |
+| --- | --- | --- | --- |
+| Alice | `LeanAccount` proxy | ERC-4337 or Frames | UUPS |
+| Bob | EOA delegated to `LeanFrameOnlyAccount` | Frames | `setSelfDelegate` |
+| Carter | EOA delegated to `LeanAccount` | ERC-4337 or Frames | `setSelfDelegate` |
+| Dan | Standalone `LeanFrameOnlyAccount` | Frames | Fixed at deployment\* |
+
+\* Ellen's case, a deployed Frames-only account with an upgradeable implementation, is out of scope.
 
 ### Alice · ERC-4337 now, Frames later
 
@@ -32,8 +51,8 @@ The deployed implementation already contains both entry points. On a network tha
 instructions and proof verifiers, Alice's wallet can submit a Frame transaction from the same address with the
 same signers. Neither an upgrade nor another migration transaction is needed for this transport change. Alice
 can keep submitting through ERC-4337 on that account. The implementation and verifier settings must match the
-network for each route. The draft native verifier addresses are provisional. Alice's factory proxy also supports user-authorized UUPS upgrades should the
-implementation ever need to change.
+network for each route. The draft native verifier addresses are provisional. Alice's factory proxy also
+supports user-authorized UUPS upgrades.
 
 ### Bob · migrate an existing EOA to Frames only
 
@@ -77,6 +96,11 @@ Foundry model tests that sequence. Under the draft gas rules, the contract's cod
 transaction, then submit its first Frame transaction. The first deployment can also be a `SENDER` frame in a
 transaction paid for and authorized by an existing account.
 
+Dan's code is fixed at deployment. His signer list lives in storage and can change. To replace one PQ key
+with another, Dan supplies `PROOF` frames for both keys over the same transaction hash. The current key
+authorizes `verifyFrame()`. A `SENDER` frame then calls `setSigners([newSigner])` on Dan's address. The
+function checks both claims and replaces the list in storage. No delegation or upgrade is involved.
+
 ## Signing and rotation
 
 ### ERC-4337
@@ -115,9 +139,18 @@ public key followed by the 5,646-byte signature. The deployment script defaults 
 proof verifier at `0x81a3`.
 
 To rotate through Frames, supply claims from every current and proposed signer, then call `setSigners(next)` in
-a `SENDER` frame targeting the account itself. For a delegated EOA, `setSelfDelegate(newImplementation)`
-likewise requires every current signer's claim. It updates the delegate while keeping the legacy ECDSA authority
-disabled. The new implementation must understand the existing signer state or provide a compatible migration.
+a `SENDER` frame targeting the account itself.
+
+### Changing the implementation
+
+- **Alice's proxy** stores the implementation address. The current `LeanAccount` implementation provides
+  the UUPS upgrade function. All current signers authorize a self-call to `upgradeToAndCall(next, data)`
+  through ERC-4337 or Frames. The factory has no upgrade authority. The new implementation must support UUPS.
+- **Bob and Carter's delegated EOAs** use a `SENDER` self-call to `setSelfDelegate(next)` with claims from
+  every current signer. The legacy ECDSA authority stays disabled.
+- **Dan's direct deployment** has neither an implementation pointer nor an EOA delegation to change.
+
+Any replacement implementation must understand the existing signer state or provide a compatible migration.
 
 ## Build and test
 

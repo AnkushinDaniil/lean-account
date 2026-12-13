@@ -18,9 +18,24 @@ import {IERC1155Receiver} from "@openzeppelin/contracts/token/ERC1155/IERC1155Re
 import {IVerifier} from "../src/IVerifier.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanFrameOnlyAccount} from "../src/frame/LeanFrameOnlyAccount.sol";
+import {IFrameVerifier} from "../src/frame/IFrameVerifier.sol";
 import {LeanAccountFactory} from "../src/LeanAccountFactory.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Counter, Setup} from "./utils/Setup.sol";
+
+contract RevertingVerifier is IVerifier, IFrameVerifier {
+    function isKey(bytes calldata) external pure returns (bool) {
+        return true;
+    }
+
+    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bool) {
+        revert("the second verifier was called");
+    }
+
+    function frameClaim(bytes calldata) external pure returns (address, bytes32) {
+        return (address(0x81a3), bytes32(uint256(1)));
+    }
+}
 
 /// LeanAccount and its factory under the EntryPoint v0.9. The user operations are signed in the test: ECDSA by
 /// the cheatcode, leanSphincs by test/utils/LeanSphincsSigner.sol.
@@ -153,9 +168,14 @@ contract LeanAccountTest is Setup {
             signers, abi.encodeWithSelector(LeanFrameOnlyAccount.DuplicateSigner.selector, leanSphincsVerifier, good)
         );
 
-        // the same key under two verifiers is two signers
+        // Two verifier contracts mapping to the same Frame claim do not create two authorities.
         signers[0] = _signer(new_LeanSphincsVerifier(), good);
-        assertEq(address(factory.createAccount(signers)), factory.getAddress(signers));
+        _refused(
+            signers,
+            abi.encodeWithSelector(
+                LeanFrameOnlyAccount.DuplicateFrameClaim.selector, address(leanSphincsProof), keccak256(good)
+            )
+        );
     }
 
     function new_LeanSphincsVerifier() internal returns (IVerifier) {
@@ -288,6 +308,18 @@ contract LeanAccountTest is Setup {
         _handle(op);
         _logGas("handleOps, one payment from a default account", op);
         assertEq(recipient.balance, 1 ether);
+    }
+
+    function test_validateUserOp_stopsAfterBadFirstSignature() public {
+        LeanFrameOnlyAccount.Signer[] memory list = new LeanFrameOnlyAccount.Signer[](2);
+        list[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
+        list[1] = _signer(new RevertingVerifier(), hex"01");
+        LeanAccount account = _create(list);
+
+        PackedUserOperation memory op = _op(address(account), "", "");
+        op.signature = _pack(new bytes(65), hex"00");
+        vm.prank(address(entryPoint));
+        assertEq(account.validateUserOp(op, bytes32(0), 0), SIG_VALIDATION_FAILED);
     }
 
     function test_handleOps_refusesAChangedOperation() public {
@@ -516,6 +548,34 @@ contract LeanAccountTest is Setup {
         vm.expectRevert(LeanFrameOnlyAccount.NoSigners.selector);
         account.setSigners4337(new LeanFrameOnlyAccount.Signer[](0), new bytes[](0));
         _assertSigners(account, _hybridSigners(alice, key));
+    }
+
+    /// Compare the account's digest with an independent EIP-712 encoder using the wallet's JSON format.
+    function test_setSignersHash_matchesWalletTypedData() public {
+        LeanFrameOnlyAccount.Signer[] memory list = _hybridSigners(alice, _key("alice"));
+        LeanAccount account = _create(list);
+        string memory typedData = string.concat(
+            '{"types":{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},',
+            '{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],',
+            '"Signer":[{"name":"verifier","type":"address"},{"name":"key","type":"bytes"}],',
+            '"SetSigners":[{"name":"signers","type":"Signer[]"}]},"primaryType":"SetSigners",',
+            '"domain":{"name":"LeanAccount","version":"1","chainId":',
+            vm.toString(block.chainid),
+            ',"verifyingContract":"',
+            vm.toString(address(account)),
+            '"},"message":{"signers":[',
+            '{"verifier":"',
+            vm.toString(address(list[0].verifier)),
+            '","key":"',
+            vm.toString(list[0].key),
+            '"},',
+            '{"verifier":"',
+            vm.toString(address(list[1].verifier)),
+            '","key":"',
+            vm.toString(list[1].key),
+            '"}]}}'
+        );
+        assertEq(account.setSignersHash(list), vm.eip712HashTypedData(typedData));
     }
 
     function test_setSignersHash_bindsTheAccountChainAndOrderedSigners() public {

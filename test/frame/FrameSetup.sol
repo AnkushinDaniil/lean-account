@@ -3,17 +3,10 @@ pragma solidity ^0.8.28;
 
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {Setup} from "../utils/Setup.sol";
-import {LeanAccount} from "../../src/LeanAccount.sol";
+import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
 import {FrameModel, LeanAccountHarness, Secp256k1VerifierModel} from "./FrameModel.sol";
 
-/// An account of frame transactions: its VERIFY frame.
-interface IFrameAccount {
-    function verifyFrame() external;
-}
-
-/// What the tests of frame transactions share. No client has the texts of EIP-8141 and EIP-7851 these are written
-/// against, so the transaction is a model (test/frame/FrameModel.sol): the PROOF frames call the real verifiers,
-/// the account's code is its own, and only the instructions it executes are answered by the model.
+/// Runs the account and proof verifiers with Frame instructions supplied by the test model.
 abstract contract FrameSetup is Setup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
@@ -26,15 +19,32 @@ abstract contract FrameSetup is Setup {
     uint256 transactions;
     /// LeanAccount, with its instructions answered by the model.
     LeanAccountHarness frameCode;
-    /// LeanAccount itself.
-    LeanAccount realFrameCode;
+    bytes aliceBytes;
+    bytes32 aliceWord;
 
     function setUp() public virtual override {
         super.setUp();
         model = new FrameModel();
         vm.etch(SECP256K1_VERIFIER, address(new Secp256k1VerifierModel()).code);
         frameCode = new LeanAccountHarness(entryPoint, frameHelper, model);
-        realFrameCode = new LeanAccount(entryPoint, frameHelper);
+        aliceBytes = abi.encodePacked(alice);
+        aliceWord = bytes32(uint256(uint160(alice)));
+    }
+
+    /// Model delegation by running the delegate code in the EOA storage context.
+    function _delegate(address code_) internal {
+        vm.etch(alice, code_.code);
+    }
+
+    /// A frame transaction of Alice with the claims of her ECDSA key (when `ecdsa`) and of `key`.
+    function _proved(bool ecdsa, LeanSphincsSigner.Key memory key) internal returns (bytes32 sigHash) {
+        sigHash = _begin(alice);
+        if (ecdsa) _proveEcdsa(aliceKey, 0, sigHash);
+        _proveLeanSphincs(key, 0, sigHash);
+    }
+
+    function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(LeanFrameOnlyAccount.MissingClaim.selector, signer, verifier, key);
     }
 
     /// A new frame transaction of `sender`, and its signature hash.
@@ -65,7 +75,7 @@ abstract contract FrameSetup is Setup {
     function _verify(address account, uint256 flags) internal {
         model.verifyFrame(flags);
         vm.prank(FRAME_ENTRY_POINT);
-        IFrameAccount(account).verifyFrame();
+        LeanFrameOnlyAccount(payable(account)).verifyFrame();
     }
 
     /// The VERIFY frame of `account` reverts: the transaction is invalid.
@@ -73,7 +83,7 @@ abstract contract FrameSetup is Setup {
         model.verifyFrame(flags);
         vm.prank(FRAME_ENTRY_POINT);
         vm.expectRevert(err);
-        IFrameAccount(account).verifyFrame();
+        LeanFrameOnlyAccount(payable(account)).verifyFrame();
     }
 
     function _verifyReverts(address account, uint256 flags, bytes4 err) internal {

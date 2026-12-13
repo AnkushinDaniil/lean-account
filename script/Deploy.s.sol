@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Script, console} from "forge-std/Script.sol";
+import {console} from "forge-std/console.sol";
 import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountFactory} from "../src/LeanAccountFactory.sol";
 import {FrameCode} from "../src/frame/FrameCode.sol";
 import {EcdsaVerifier} from "../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
+import {DeterministicDeploy} from "./DeterministicDeploy.sol";
 
-/// Deploys the dual ERC-4337 and Frames account: leanSphincs (upstream's verifier), the two verifiers of the accounts, LeanAccount
-/// and its factory, each with CREATE2 from the deterministic deployer (0x4e59b44847b379578588920cA78FbF26c0B4956C)
-/// and a zero salt: the same addresses on every chain, and a second run deploys nothing.
+/// Deploys the dual ERC-4337 and Frames implementation, its factory, the shared Frame helper and the signer
+/// verifiers. A rerun reuses existing deployments. Addresses match across chains with the same deterministic
+/// deployer, build and constructor inputs.
 ///
 ///     forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --private-key $KEY
 ///
@@ -19,7 +20,7 @@ import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 ///
 /// LEAN_SPHINCS_FRAME_VERIFIER: proof verifier for Frames (default: native 0x81a3).
 /// Deployment and ERC-4337 calls do not require the proof verifier to be active.
-contract Deploy is Script {
+contract Deploy is DeterministicDeploy {
     address constant NATIVE_LEAN_SPHINCS_VERIFIER = address(0x81a3);
     address constant ENTRY_POINT_V09 = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
 
@@ -50,12 +51,5 @@ contract Deploy is Script {
         console.log("FrameHelper        ", frameHelper);
         console.log("LeanAccount        ", account);
         console.log("LeanAccountFactory ", factory);
-    }
-
-    function _create2(bytes memory initCode) internal returns (address deployed) {
-        deployed = vm.computeCreate2Address(0, keccak256(initCode), CREATE2_FACTORY);
-        if (deployed.code.length != 0) return deployed;
-        (bool ok,) = CREATE2_FACTORY.call(abi.encodePacked(bytes32(0), initCode));
-        require(ok && deployed.code.length != 0, "deployment failed");
     }
 }

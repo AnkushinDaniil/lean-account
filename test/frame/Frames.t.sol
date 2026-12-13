@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
@@ -52,22 +53,16 @@ contract AcceptsEverything {
     fallback() external {}
 }
 
-/// LeanAccount in frame transactions. No client has the text of EIP-8141 these are written against, so the
-/// transaction is a model (test/frame/FrameModel.sol): the PROOF frames call the real verifiers, the account's
-/// code is its own, and only the three instructions it executes are answered by the model. The helper that
-/// executes them for real is run instruction by instruction in test/frame/FrameHelper.t.sol.
+/// Exercise the dual account through a modeled Frames transaction and the ERC-4337 EntryPoint.
 contract FramesTest is FrameSetup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
     /// Makes accounts whose code is LeanAccount with the model's answers.
     LeanAccountFactory frameFactory;
-    /// Makes accounts whose code is LeanAccount itself.
-    LeanAccountFactory realFactory;
 
     function setUp() public override {
         super.setUp();
         frameFactory = new LeanAccountFactory(frameCode, ecdsaVerifier, leanSphincsVerifier);
-        realFactory = new LeanAccountFactory(realFrameCode, ecdsaVerifier, leanSphincsVerifier);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -386,6 +381,56 @@ contract FramesTest is FrameSetup {
         _assertSigners(account, signers);
     }
 
+    function test_4337RotationChangesTheSignerRequiredByFrames() public {
+        LeanSphincsSigner.Key memory original = _key("alice");
+        LeanSphincsSigner.Key memory replacement = _key("alice, second key");
+        LeanAccount account = _frameAccount(factory.leanSphincsSigners(original.pkSeed, original.pkRoot));
+        LeanFrameOnlyAccount.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        bytes[] memory proofs = new bytes[](1);
+        proofs[0] = replacement.sign(account.setSignersHash(next), 0);
+        account.proveSigners4337(next, proofs);
+
+        PackedUserOperation memory op =
+            _selfOp(account, abi.encodeCall(LeanAccount.setSigners4337, (next, new bytes[](0))));
+        op.signature = _pack(original.sign(entryPoint.getUserOpHash(op), 0));
+        _handle(op);
+        _assertSigners(account, next);
+
+        _proveLeanSphincs(original, 0, _begin(address(account)));
+        _verifyReverts(
+            account,
+            APPROVE_EXECUTION_AND_PAYMENT,
+            abi.encodeWithSelector(
+                LeanFrameOnlyAccount.MissingClaim.selector, 0, leanSphincsProof, keccak256(next[0].key)
+            )
+        );
+
+        _proveLeanSphincs(replacement, 0, _begin(address(account)));
+        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
+        assertTrue(_senderFrame(recipient, 1 ether, ""));
+        assertEq(recipient.balance, 1 ether);
+    }
+
+    /// Alice can authorize a proxy upgrade via Frames and immediately use the same keys through ERC-4337.
+    function test_proxyUpgradeThroughFramesKeeps4337Signers() public {
+        LeanSphincsSigner.Key memory key = _key("alice");
+        LeanFrameOnlyAccount.Signer[] memory initial = _hybridSigners(alice, key);
+        LeanAccount account = _frameAccount(initial);
+        bytes32 digest = _begin(address(account));
+        _proveEcdsa(aliceKey, 0, digest);
+        _proveLeanSphincs(key, 0, digest);
+        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
+        bytes memory upgrade = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (address(implementation), ""));
+        assertTrue(_senderFrame(address(account), 0, upgrade));
+        assertEq(account.implementation(), address(implementation));
+        _assertSigners(account, initial);
+
+        PackedUserOperation memory op = _pay(account, 1 ether);
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        _handle(op);
+        assertEq(recipient.balance, 1 ether);
+    }
+
     // ------------------------------------------------------------------ the claims of the schemes
 
     /// What stands for a signature of each scheme in a frame transaction: for the two of a default account, what
@@ -460,8 +505,7 @@ contract FramesTest is FrameSetup {
     function test_withoutFrameTransactions_verifyFrameReverts() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
-        LeanAccount account = LeanAccount(payable(address(realFactory.createAccount(signers))));
-        vm.deal(address(account), 10 ether);
+        LeanAccount account = _create(signers);
 
         vm.prank(FRAME_ENTRY_POINT);
         vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
@@ -473,19 +517,11 @@ contract FramesTest is FrameSetup {
 
     /// The shared helper is the exact code compiled by script/yul.py.
     function test_theAccountUsesTheSharedHelper() public {
-        LeanAccount implementation_ = new LeanAccount(entryPoint, frameHelper);
-        address helper = implementation_.frameHelper();
+        address helper = implementation.frameHelper();
         assertEq(helper, frameHelper);
-        bytes memory creation = FrameCode.FRAME_HELPER;
-        bytes memory runtime = helper.code;
-        assertEq(runtime.length, 92);
-        assertEq(creation.length, runtime.length + 10);
-        for (uint256 i = 0; i < runtime.length; i++) {
-            assertEq(creation[10 + i], runtime[i]);
-        }
+        assertEq(helper.code, FrameCode.FRAME_HELPER_RUNTIME);
         // an account, a proxy to that code, reaches the same helper
-        LeanAccount account =
-            LeanAccount(payable(address(realFactory.createAccount(_hybridSigners(alice, _key("alice"))))));
+        LeanAccount account = _aliceAccount(_key("alice"));
         assertEq(account.frameHelper(), frameHelper);
     }
 
@@ -500,7 +536,7 @@ contract FramesTest is FrameSetup {
     /// delegates or destroys. (SSTORE and GAS are in the code, for what the account does after validation: the
     /// signers it stores, the gas it passes to the calls of a user operation.)
     function test_theCodeHasNoInstructionBannedInValidation() public view {
-        bytes memory code = address(realFactory.implementation()).code;
+        bytes memory code = address(implementation).code;
         uint256 end = code.length - 2 - ((uint256(uint8(code[code.length - 2])) << 8) | uint8(code[code.length - 1]));
         assertEq(uint8(code[end]), 0xa2, "the metadata: a CBOR map of two entries");
         assertEq(uint8(code[end - 1]), 0xfe, "INVALID before the metadata");

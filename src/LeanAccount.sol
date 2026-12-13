@@ -6,11 +6,14 @@ import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {LeanFrameOnlyAccount} from "./frame/LeanFrameOnlyAccount.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
 contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
+    bytes3 private constant ECDSA_DISABLED_PREFIX = 0xef0101;
+
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant SIGNER_TYPEHASH = keccak256("Signer(address verifier,bytes key)");
@@ -36,15 +39,15 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
 
     /// @notice Initialize an ERC-1967 proxy at creation, or a delegated EOA in a call to itself.
     ///         This path does not execute Frame instructions.
-    function initialize4337(Signer[] calldata signers_) external {
+    function initialize4337(Signer[] memory signers_) external {
         _requireUninitialized();
         require(msg.sender == address(this) || address(this).code.length == 0, NotInitializer());
         // A newly ECDSA-disabled EOA must prove its incoming signer set through the Frames initializer.
         require(
-            address(this).code.length != 23 || bytes3(address(this).code) != 0xef0101, FramesInitializationRequired()
+            address(this).code.length != 23 || bytes3(address(this).code) != ECDSA_DISABLED_PREFIX,
+            FramesInitializationRequired()
         );
-        _checkSigners(signers_);
-        _replaceSigners(signers_);
+        _setInitialSigners(signers_);
     }
 
     function entryPoint() public view override returns (IEntryPoint) {
@@ -53,7 +56,7 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
 
     /// @notice Prove possession of a proposed signer list without adding the proofs to a UserOperation.
     ///         A relay can submit this first when the proofs would exceed the public mempool size limit.
-    function proveSigners4337(Signer[] calldata signers_, bytes[] calldata proofs) external {
+    function proveSigners4337(Signer[] memory signers_, bytes[] calldata proofs) external {
         _checkSigners(signers_);
         bytes32 digest = setSignersHash(signers_);
         _requireSignerProofs(signers_, proofs, digest);
@@ -62,12 +65,13 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
 
     /// @notice Replace the signer list via a self-call. The current signers authorize the UserOperation.
     ///         Pass the new signers' proofs here, or an empty array after registering them separately.
-    function setSigners4337(Signer[] calldata signers_, bytes[] calldata proofs) external {
-        require(msg.sender == address(this), NotSelf());
+    function setSigners4337(Signer[] memory signers_, bytes[] calldata proofs) external onlySelf {
         _checkSigners(signers_);
         bytes32 digest = setSignersHash(signers_);
         SignerProofs storage signerProofs = _signerProofs();
-        if (proofs.length != 0 || !signerProofs.registered[digest]) {
+        if (proofs.length == 0) {
+            require(signerProofs.registered[digest], InvalidProof());
+        } else {
             _requireSignerProofs(signers_, proofs, digest);
         }
         delete signerProofs.registered[digest];
@@ -75,7 +79,7 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
     }
 
     /// @notice The EIP-712 digest each proposed signer signs to prove possession for this ordered list.
-    function setSignersHash(Signer[] calldata signers_) public view returns (bytes32) {
+    function setSignersHash(Signer[] memory signers_) public view returns (bytes32) {
         bytes32 domain = keccak256(
             abi.encode(DOMAIN_TYPEHASH, keccak256("LeanAccount"), keccak256("1"), block.chainid, address(this))
         );
@@ -84,10 +88,10 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
             hashes[i] = keccak256(abi.encode(SIGNER_TYPEHASH, signers_[i].verifier, keccak256(signers_[i].key)));
         }
         bytes32 message = keccak256(abi.encode(SET_SIGNERS_TYPEHASH, keccak256(abi.encodePacked(hashes))));
-        return keccak256(abi.encodePacked(hex"1901", domain, message));
+        return MessageHashUtils.toTypedDataHash(domain, message);
     }
 
-    function _requireSignerProofs(Signer[] calldata signers_, bytes[] calldata proofs, bytes32 digest) private view {
+    function _requireSignerProofs(Signer[] memory signers_, bytes[] calldata proofs, bytes32 digest) private view {
         require(proofs.length == signers_.length, InvalidProof());
         for (uint256 i = 0; i < signers_.length; ++i) {
             require(signers_[i].verifier.verify(signers_[i].key, digest, proofs[i]), InvalidProof());
@@ -100,14 +104,17 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
         }
     }
 
-    function _checkSigner(IVerifier verifier, bytes memory key) internal view override {
-        super._checkSigner(verifier, key);
+    function _checkKey(IVerifier verifier, bytes memory key)
+        internal
+        view
+        override
+        returns (address frameVerifier, bytes32 frameKey)
+    {
+        (frameVerifier, frameKey) = super._checkKey(verifier, key);
         require(verifier.isKey(key), InvalidKey(verifier, key));
     }
 
-    function _authorizeUpgrade(address) internal view override {
-        require(msg.sender == address(this), NotSelf());
-    }
+    function _authorizeUpgrade(address) internal view override onlySelf {}
 
     /// @dev The signature contains a two-byte length followed by each signature, in signer order.
     function _validateSignature(PackedUserOperation calldata userOp, bytes32 userOpHash)
@@ -120,16 +127,17 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
         Signer[] storage list = _signers();
         uint256 count = list.length;
         if (count == 0) return SIG_VALIDATION_FAILED;
-        uint256 at = 0;
-        bool valid = true;
+        uint256 offset;
         for (uint256 i = 0; i < count; ++i) {
-            if (signatures.length < at + 2) return SIG_VALIDATION_FAILED;
-            uint256 end = at + 2 + uint16(bytes2(signatures[at:at + 2]));
+            if (signatures.length < offset + 2) return SIG_VALIDATION_FAILED;
+            uint256 end = offset + 2 + uint16(bytes2(signatures[offset:offset + 2]));
             if (signatures.length < end) return SIG_VALIDATION_FAILED;
             Signer storage signer = list[i];
-            if (!signer.verifier.verify(signer.key, userOpHash, signatures[at + 2:end])) valid = false;
-            at = end;
+            if (!signer.verifier.verify(signer.key, userOpHash, signatures[offset + 2:end])) {
+                return SIG_VALIDATION_FAILED;
+            }
+            offset = end;
         }
-        return valid && at == signatures.length ? SIG_VALIDATION_SUCCESS : SIG_VALIDATION_FAILED;
+        return offset == signatures.length ? SIG_VALIDATION_SUCCESS : SIG_VALIDATION_FAILED;
     }
 }
