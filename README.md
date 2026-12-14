@@ -1,5 +1,8 @@
 # leanAccount
 
+> [!IMPORTANT]
+> **WARNING: REPO IS EXPERIMENTAL AND UNDER ACTIVE DEVELOPMENT. NOT SECURE. EXPECT BREAKING CHANGES.**
+
 An account with a list of signers. By default it has two, an ECDSA key and a
 [leanSphincs](https://github.com/ethereum/lean-sphincs) key, and every transaction needs both. The ECDSA signer
 can be removed, which leaves a post-quantum account, and any other scheme can be plugged in.
