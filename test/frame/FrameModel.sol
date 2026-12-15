@@ -2,16 +2,14 @@
 pragma solidity ^0.8.28;
 
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
+import {FrameValidation} from "../../src/frame/FrameValidation.sol";
 
-/// @notice A model of one frame transaction: as much of EIP-8141 and EIP-7851 (ethereum/EIPs master 7dbd3287) as
-///         a LeanFrameOnlyAccount sees. It runs the PROOF frames as the protocol does (the verifier is called on
-///         `key || msg || proof`, and the claim holds if the call succeeds), answers HASCLAIM, and applies the
-///         rules of APPROVE. No client has that text yet: this is what stands for one in the tests.
-/// @dev    It is not the protocol. The signature hash is a value the test gives, not the hash of an encoded
-///         transaction, and a verifier is called by STATICCALL, without the other limits of the pure context
-///         (test/frame/LeanSphincsProof.t.sol checks those on the verifier's code).
+/// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts and bootloader. The model
+///         runs PROOF verifiers, answers frame queries, records approvals and tracks pending delegations.
+/// @dev    Tests supply the signature hash and subsequent frame metadata. This omits wire encoding,
+///         gas accounting, fee settlement and client enforcement of the proof execution environment.
 contract FrameModel {
     uint256 constant APPROVE_PAYMENT = 1;
     uint256 constant APPROVE_EXECUTION = 2;
@@ -27,6 +25,16 @@ contract FrameModel {
     bool public senderApproved;
     address public payer;
 
+    struct FollowingFrame {
+        uint256 mode;
+        address target;
+        uint256 value;
+        bytes32 firstWord;
+    }
+
+    uint256 verifyIndex;
+    FollowingFrame[] following;
+
     /// The transaction is invalid.
     error Invalid(string why);
     /// APPROVE reverts.
@@ -34,6 +42,8 @@ contract FrameModel {
 
     function begin(address sender_, bytes32 sigHash_) external {
         transaction++;
+        verifyIndex = 0;
+        delete following;
         (sender, sigHash) = (sender_, sigHash_);
         inTransaction = true;
         (allowedScope, senderApproved, payer) = (0, false, address(0));
@@ -47,6 +57,43 @@ contract FrameModel {
         (bool holds,) = verifier.staticcall(abi.encodePacked(key, message, proof));
         require(holds, Invalid("a claim does not hold"));
         claims[keccak256(abi.encode(transaction, verifier, key, message))] = true;
+        verifyIndex++;
+    }
+
+    function deployFrame() external {
+        verifyIndex++;
+    }
+
+    /// Append a frame visible to the bootloader during the upcoming VERIFY.
+    function thenFrame(uint256 mode, address target, uint256 value, bytes calldata data) external {
+        // FRAMEDATALOAD at offset zero returns the first word only, right-padded with zeroes.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        following.push(FollowingFrame(mode, target, value, bytes32(data)));
+    }
+
+    /// Decode the same helper inputs the account sends to FrameHelper.yul.
+    function instruction(bytes calldata input) external view returns (bytes32) {
+        uint8 op = uint8(input[0]);
+        uint256 param = uint256(bytes32(input[1:33]));
+        if (op == 1) {
+            if (param == 0x08) return sigHash;
+            if (param == 0x09) return bytes32(verifyIndex + 1 + following.length);
+            if (param == 0x0a) return bytes32(verifyIndex);
+        }
+        if (op == 3) {
+            (address verifier, bytes32 key, bytes32 message) = abi.decode(input[1:], (address, bytes32, bytes32));
+            return hasClaim(verifier, key, message) ? bytes32(uint256(1)) : bytes32(0);
+        }
+        uint256 index = uint256(bytes32(input[33:65]));
+        if (op == 2 && index == verifyIndex && param == 6) return bytes32(allowedScope);
+        FollowingFrame storage frame = following[index - verifyIndex - 1];
+        if (op == 2) {
+            if (param == 0) return bytes32(uint256(uint160(frame.target)));
+            if (param == 2) return bytes32(frame.mode);
+            if (param == 8) return bytes32(frame.value);
+        }
+        if (op == 6 && param == 0) return frame.firstWord;
+        revert Invalid("unknown Frame instruction");
     }
 
     /// The flags of the VERIFY frame about to run.
@@ -55,7 +102,7 @@ contract FrameModel {
     }
 
     /// HASCLAIM.
-    function hasClaim(address verifier, bytes32 key, bytes32 message) external view returns (bool) {
+    function hasClaim(address verifier, bytes32 key, bytes32 message) public view returns (bool) {
         return claims[keccak256(abi.encode(transaction, verifier, key, message))];
     }
 
@@ -66,7 +113,7 @@ contract FrameModel {
 
     function setSelfDelegate(address delegate) external {
         require(inTransaction, Invalid("SETSELFDELEGATE outside a transaction of the model"));
-        require(delegate != address(0) && !refuseDelegation, LeanFrameOnlyAccount.FrameInstructionFailed());
+        require(delegate != address(0) && !refuseDelegation, FrameValidation.FrameInstructionFailed());
         pendingDelegate[msg.sender] = delegate;
     }
 
@@ -94,27 +141,42 @@ contract FrameModel {
     }
 }
 
-/// @notice LeanAccount with its instructions of EIP-8141 and EIP-7851 answered by a FrameModel. Everything
-///         else is the contract's own code.
+/// @notice The account's real storage and validation logic with modeled Frames instructions.
 contract LeanAccountHarness is LeanAccount {
     FrameModel immutable MODEL;
 
-    constructor(IEntryPoint entryPoint_, address frameHelper_, FrameModel model)
-        LeanAccount(entryPoint_, frameHelper_)
+    constructor(Signer[] memory initialSigners, address frameHelper_, FrameModel model)
+        LeanAccount(initialSigners, frameHelper_)
     {
         MODEL = model;
     }
 
-    function _sigHash() internal view override returns (bytes32) {
-        return MODEL.sigHash();
+    function _instruction(bytes memory input) internal view override returns (bytes32) {
+        return MODEL.instruction(input);
     }
 
-    function _hasClaim(address verifier, bytes32 key, bytes32 message) internal view override returns (bool) {
-        return MODEL.hasClaim(verifier, key, message);
+    function _approve(uint256 scope) internal override {
+        MODEL.approve(scope);
     }
 
-    function _allowedScope() internal view override returns (uint256) {
-        return MODEL.allowedScope();
+    function _setSelfDelegate(address delegate) internal override {
+        MODEL.setSelfDelegate(delegate);
+    }
+}
+
+/// @notice LeanAccountWith4337 with its instructions of EIP-8141 and EIP-7851 answered by a FrameModel. Everything
+///         else is the contract's own code.
+contract LeanAccountWith4337Harness is LeanAccountWith4337 {
+    FrameModel immutable MODEL;
+
+    constructor(IEntryPoint entryPoint_, address frameHelper_, FrameModel model)
+        LeanAccountWith4337(entryPoint_, frameHelper_)
+    {
+        MODEL = model;
+    }
+
+    function _instruction(bytes memory input) internal view override returns (bytes32) {
+        return MODEL.instruction(input);
     }
 
     function _approve(uint256 scope) internal override {

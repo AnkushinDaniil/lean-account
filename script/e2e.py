@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The life of a default account on a live chain, by real user operations.
 
-    1. the account is made by the initCode of its first user operation, which also makes a payment;
-       both signatures, ECDSA and leanSphincs
+    1. initCode creates the bootloader proxy and the signed operation migrates to LeanAccountWith4337
     2. a payment from the account, now that it exists; both signatures
     3. the account replaces its signer list with a single leanSphincs signer; both current signatures
     4. a payment with the leanSphincs signature alone
@@ -14,8 +13,9 @@ lib/lean-sphincs/evm/sphincs.py, upstream's reference signer (pure Python: a min
 
     RPC_URL        the chain
     PRIVATE_KEY    a funded key: it gives the account, and the key that sends handleOps when no bundler does, their ether
-    FACTORY        the LeanAccountFactory
-    BUNDLER_URL    optional: an ERC-4337 bundler that serves the EntryPoint of the factory's accounts
+    BOOTLOADER     the AccountBootloader
+    IMPLEMENTATION the LeanAccountWith4337 migration target
+    BUNDLER_URL    optional: an ERC-4337 bundler that serves the EntryPoint of the bootloader
     E2E_STATE      optional: the file of the account's keys (another file is another account)
     RECIPIENT      optional: who the payments go to (default: the address of PRIVATE_KEY)
 
@@ -37,7 +37,8 @@ import sphincs
 STATE = os.environ.get("E2E_STATE") or os.path.join(HERE, ".e2e.json")
 RPC = os.environ.get("RPC_URL") or sys.exit("RPC_URL is not set")
 FUNDER_KEY = os.environ.get("PRIVATE_KEY") or sys.exit("PRIVATE_KEY is not set")
-FACTORY = os.environ.get("FACTORY") or sys.exit("FACTORY is not set")
+BOOTLOADER = os.environ.get("BOOTLOADER") or sys.exit("BOOTLOADER is not set")
+IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
 BUNDLER = os.environ.get("BUNDLER_URL")
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
 USER_OPERATION_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
@@ -68,6 +69,10 @@ def word(high, low):
 
 class Account:
     def __init__(self):
+        self.entry_point = call(BOOTLOADER, "entryPoint()(address)")
+        if BOOTLOADER.lower() == IMPLEMENTATION.lower() or call(IMPLEMENTATION, "entryPoint()(address)") != self.entry_point:
+            sys.exit("expected a separate migration target using the same EntryPoint as the bootloader")
+        self.lean_sphincs_verifier = call(BOOTLOADER, "leanSphincsVerifier()(address)")
         if os.path.exists(STATE):
             state = json.load(open(STATE))
         else:
@@ -83,30 +88,29 @@ class Account:
         self.owner = cast("wallet", "address", "--private-key", self.owner_key)
         print("the leanSphincs key (standard profile): about a minute...", flush=True)
         self.pk, self.sk = sphincs.keygen(bytes.fromhex(state["seed"][2:]), sphincs.STANDARD)
-        self.entry_point = call(call(FACTORY, "implementation()(address)"), "entryPoint()(address)")
-        self.ecdsa_verifier = call(FACTORY, "ecdsaVerifier()(address)")
-        self.lean_sphincs_verifier = call(FACTORY, "leanSphincsVerifier()(address)")
-        self.signers = "[(%s,%s),(%s,0x%s)]" % (self.ecdsa_verifier, self.owner, self.lean_sphincs_verifier, self.pk.hex())
-        self.address = call(FACTORY, "getAddress((address,bytes)[])(address)", self.signers)
+        self.keys = (self.owner, "0x" + self.pk[:18].hex(), "0x" + self.pk[18:].hex())
+        self.address = call(BOOTLOADER, "getAddress(address,bytes18,bytes18)(address)", *self.keys)
 
-    def deployed(self):
-        return cast("code", self.address, "--rpc-url", RPC) != "0x"
+    def implementation(self):
+        if cast("code", self.address, "--rpc-url", RPC) == "0x":
+            return None
+        return call(self.address, "implementation()(address)").lower()
 
     def signer_count(self):
-        return len(json.loads(call(self.address, "signers()((address,bytes)[])", "--json"))[0]) if self.deployed() else 2
+        return len(json.loads(call(self.address, "signers()((address,bytes)[])", "--json"))[0])
 
     def operation(self, call_data, verification_gas, call_gas, max_fee, priority_fee, both):
         """A signed user operation at the account's next nonce, as the tuple `cast` takes and as a bundler takes it."""
         factory_data = "0x"
-        if not self.deployed():
-            factory_data = cast("calldata", "createAccount((address,bytes)[])", self.signers)
+        if self.implementation() is None:
+            factory_data = cast("calldata", "createAccount(address,bytes18,bytes18)", *self.keys)
         nonce = int(call(self.entry_point, "getNonce(address,uint192)(uint256)", self.address, "0").split()[0])
         fields = dict(sender=self.address, nonce=hex(nonce), callData=call_data, callGasLimit=hex(call_gas),
                       verificationGasLimit=hex(verification_gas), preVerificationGas=hex(PRE_VERIFICATION_GAS),
                       maxFeePerGas=hex(max_fee), maxPriorityFeePerGas=hex(priority_fee))
         if factory_data != "0x":
-            fields.update(factory=FACTORY, factoryData=factory_data)
-        init_code = "0x" if factory_data == "0x" else FACTORY + factory_data[2:]
+            fields.update(factory=BOOTLOADER, factoryData=factory_data)
+        init_code = "0x" if factory_data == "0x" else BOOTLOADER + factory_data[2:]
 
         def packed(signature):
             return "(%s,%d,%s,%s,%s,%d,%s,0x,%s)" % (self.address, nonce, init_code, call_data,
@@ -187,17 +191,24 @@ def main():
     print("account %s (ECDSA key %s, leanSphincs key 0x%s)" % (account.address, account.owner, account.pk.hex()))
     print("EntryPoint %s, bundler: %s" % (account.entry_point, "yes" if BUNDLER else "no"))
 
+    current = account.implementation()
+    if current not in (None, BOOTLOADER.lower(), IMPLEMENTATION.lower()):
+        sys.exit("unexpected implementation %s" % current)
+
     balance = int(cast("balance", account.address, "--rpc-url", RPC))
     if balance < 2 * 10**15:
         cast("send", account.address, "--value", "3000000000000000", "--private-key", FUNDER_KEY, "--rpc-url", RPC)
         print("funded with 0.003 ether")
 
+    # A previous operation may have created the proxy but failed to install its target.
+    if current != IMPLEMENTATION.lower():
+        migrate = cast("calldata", "migrate(address,bytes)", IMPLEMENTATION, "0x")
+        send(account, "1. install LeanAccountWith4337 at the bootloader address", migrate, 499_999, 250_000, True)
+        assert account.implementation() == IMPLEMENTATION.lower()
+        assert account.signer_count() == 2
+
     recipient = os.environ.get("RECIPIENT") or funder
     pay = cast("calldata", "execute(address,uint256,bytes)", recipient, "100000000000000", "0x")
-    if not account.deployed():
-        send(account, "1. the account is made by its first user operation, which pays 0.0001 ether",
-             pay, 2_500_000, 150_000, True)
-        assert account.deployed()
     if account.signer_count() == 2:
         send(account, "2. a payment of 0.0001 ether, with both signatures", pay, 400_000, 150_000, True)
         signers = "[(%s,0x%s)]" % (account.lean_sphincs_verifier, account.pk.hex())

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {LeanFrameOnlyAccount} from "../src/frame/LeanFrameOnlyAccount.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
@@ -199,11 +198,11 @@ contract VerifiersTest is Setup {
         ];
         address[4] memory contracts =
             [address(implementation), address(ecdsaVerifier), address(leanSphincsVerifier), address(leanSphincs)];
-        string[4] memory names = ["LeanAccount", "EcdsaVerifier", "LeanSphincsVerifier", "LeanSphincs"];
+        string[4] memory names = ["LeanAccountWith4337", "EcdsaVerifier", "LeanSphincsVerifier", "LeanSphincs"];
         for (uint256 c = 0; c < contracts.length; c++) {
             uint256[256] memory count = _instructions(contracts[c]);
             for (uint256 i = 0; i < forbidden.length; i++) {
-                // the account changes its code by DELEGATECALL (upgradeToAndCall), not in a validation
+                // the account changes its code by DELEGATECALL (migration setup), not in a validation
                 if (c == 0 && forbidden[i] == 0xf4) continue;
                 assertEq(count[forbidden[i]], 0, string.concat(names[c], ": instruction ", vm.toString(forbidden[i])));
             }
@@ -222,11 +221,13 @@ contract VerifiersTest is Setup {
 
     /// The factory has no storage: making an account reads and writes none of it.
     function test_theFactoryReadsAndWritesNoStorage() public {
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, _key("alice"));
+        LeanSphincsSigner.Key memory key = _key("alice");
         vm.record();
-        factory.createAccount(signers);
-        factory.createAccount(signers);
-        factory.getAddress(signers);
+        vm.startPrank(address(entryPoint.senderCreator()));
+        factory.createAccount(alice, key.pkSeed, key.pkRoot);
+        factory.createAccount(alice, key.pkSeed, key.pkRoot);
+        vm.stopPrank();
+        factory.getAddress(alice, key.pkSeed, key.pkRoot);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
         assertEq(reads.length + writes.length, 0);
         (reads, writes) = vm.accesses(address(implementation));
