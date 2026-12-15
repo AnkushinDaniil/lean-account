@@ -1,6 +1,6 @@
 # leanAccount
 
-> [!WARNING]
+> [!IMPORTANT]
 > **WARNING: REPO IS EXPERIMENTAL AND UNDER ACTIVE DEVELOPMENT. NOT SECURE. EXPECT BREAKING CHANGES.**
 
 A new account starts with **one ECDSA key and one leanSPHINCS key**. Together they determine the
