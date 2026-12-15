@@ -1,5 +1,8 @@
 # leanAccount
 
+> [!IMPORTANT]
+> **WARNING: REPO IS EXPERIMENTAL AND UNDER ACTIVE DEVELOPMENT. NOT SECURE. EXPECT BREAKING CHANGES.**
+
 One account core for [Frame transactions](https://eips.ethereum.org/EIPS/eip-8141), with an optional
 [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337) entry point. The two profiles share the signer list, storage
 layout and authorization rule. Every active signer must authorize an operation.
