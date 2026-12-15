@@ -6,6 +6,7 @@ import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {LeanFrameOnlyAccount} from "./frame/LeanFrameOnlyAccount.sol";
@@ -19,6 +20,8 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
     bytes32 private constant SIGNER_TYPEHASH = keccak256("Signer(address verifier,bytes key)");
     bytes32 private constant SET_SIGNERS_TYPEHASH =
         keccak256("SetSigners(Signer[] signers)Signer(address verifier,bytes key)");
+    bytes32 private constant INITIALIZE_TYPEHASH =
+        keccak256("Initialize4337(address implementation,Signer[] signers)Signer(address verifier,bytes key)");
 
     /// @custom:storage-location erc7201:leanaccount.storage.SignerProofs
     struct SignerProofs {
@@ -28,6 +31,7 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
     bytes32 private constant SIGNER_PROOFS_SLOT = 0xf26fd53e346e694f41e619ed16958c68358c9274890e9adcecad906f76beb100;
 
     IEntryPoint private immutable ENTRY_POINT;
+    address private immutable SENDER_CREATOR;
 
     error NotInitializer();
     error FramesInitializationRequired();
@@ -35,6 +39,8 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
 
     constructor(IEntryPoint entryPoint_, address frameHelper_) LeanFrameOnlyAccount(new Signer[](0), frameHelper_) {
         ENTRY_POINT = entryPoint_;
+        // Avoid a call back into the EntryPoint during validation (ERC-7562).
+        SENDER_CREATOR = address(entryPoint_.senderCreator());
     }
 
     /// @notice Initialize an ERC-1967 proxy at creation, or a delegated EOA in a call to itself.
@@ -48,6 +54,24 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
             FramesInitializationRequired()
         );
         _setInitialSigners(signers_);
+    }
+
+    /// @notice EIP-7702 setup via a sponsored UserOperation. The delegation authorizes code only.
+    ///         The EOA separately signs the initial policy. The incoming signers authorize the UserOperation.
+    function initializeSponsored4337(Signer[] calldata signers_, bytes calldata authorization) external {
+        _requireUninitialized();
+        require(msg.sender == SENDER_CREATOR, NotInitializer());
+        require(address(this).codehash == keccak256(abi.encodePacked(hex"ef0100", IMPLEMENTATION)), NotInitializer());
+        (address recovered, ECDSA.RecoverError err,) =
+            ECDSA.tryRecoverCalldata(sponsoredSetupHash(address(this), signers_), authorization);
+        require(err == ECDSA.RecoverError.NoError && recovered == address(this), InvalidProof());
+        _setInitialSigners(signers_);
+    }
+
+    /// @notice Call on the implementation before signing the delegation. This authorization is for setup only.
+    function sponsoredSetupHash(address account, Signer[] memory signers_) public view returns (bytes32) {
+        bytes32 message = keccak256(abi.encode(INITIALIZE_TYPEHASH, IMPLEMENTATION, _hashSigners(signers_)));
+        return _typedDataHash(account, message);
     }
 
     function entryPoint() public view override returns (IEntryPoint) {
@@ -80,15 +104,21 @@ contract LeanAccount is LeanFrameOnlyAccount, BaseAccount, UUPSUpgradeable {
 
     /// @notice The EIP-712 digest each proposed signer signs to prove possession for this ordered list.
     function setSignersHash(Signer[] memory signers_) public view returns (bytes32) {
-        bytes32 domain = keccak256(
-            abi.encode(DOMAIN_TYPEHASH, keccak256("LeanAccount"), keccak256("1"), block.chainid, address(this))
-        );
+        return _typedDataHash(address(this), keccak256(abi.encode(SET_SIGNERS_TYPEHASH, _hashSigners(signers_))));
+    }
+
+    function _typedDataHash(address account, bytes32 message) private view returns (bytes32) {
+        bytes32 domain =
+            keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("LeanAccount"), keccak256("1"), block.chainid, account));
+        return MessageHashUtils.toTypedDataHash(domain, message);
+    }
+
+    function _hashSigners(Signer[] memory signers_) private pure returns (bytes32) {
         bytes32[] memory hashes = new bytes32[](signers_.length);
         for (uint256 i = 0; i < hashes.length; ++i) {
             hashes[i] = keccak256(abi.encode(SIGNER_TYPEHASH, signers_[i].verifier, keccak256(signers_[i].key)));
         }
-        bytes32 message = keccak256(abi.encode(SET_SIGNERS_TYPEHASH, keccak256(abi.encodePacked(hashes))));
-        return MessageHashUtils.toTypedDataHash(domain, message);
+        return keccak256(abi.encodePacked(hashes));
     }
 
     function _requireSignerProofs(Signer[] memory signers_, bytes[] calldata proofs, bytes32 digest) private view {

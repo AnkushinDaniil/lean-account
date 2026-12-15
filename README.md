@@ -82,6 +82,25 @@ UserOperation hash uses normal ERC-4337 binding and leaves the delegate address 
 the current delegation before signing, and a live client and bundler must be tested with the actual `0xef0101`
 designation.
 
+#### Sponsored setup before Frames
+
+On an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) chain, a bundler and paymaster can cover Carter's
+delegation, setup and first action in one transaction. The EOA can start with zero ETH.
+
+1. The EOA signs the delegation to `LeanAccount` and separately signs the EIP-712 digest returned by
+   `implementation.sponsoredSetupHash(eoa, signers)`. The delegation alone does not bind the signer list.
+   The EIP-712 domain is `LeanAccount` version `1` with the chain ID and the EOA as `verifyingContract`.
+   The message is `Initialize4337(address implementation,Signer[] signers)` with ordered verifier/key pairs.
+2. Set `initCode` to `bytes20(hex"7702")` followed by the ABI call to
+   `initializeSponsored4337(signers, setupSignature)`. Include the paymaster data and first action.
+   Every incoming signer signs the UserOperation hash. For hashing, EntryPoint v0.9 substitutes the
+   delegate address for the 20-byte marker.
+3. Submit the operation with the delegation as [`eip7702Auth`](https://eips.ethereum.org/EIPS/eip-4337#support-for-eip-7702-authorizations).
+   Only the EntryPoint's `SenderCreator` can run this initializer, once, on an EOA delegated to this implementation.
+
+EIP-7702 alone leaves the original ECDSA key able to redelegate. If setup fails, the delegation can still
+persist. Check both the designation and `signers()` before retrying. See the [sponsored setup tests](test/SponsoredSetup.t.sol).
+
 ### Dan · deploy a fresh Frames-only account
 
 Dan supplies a nonempty signer list and the address of the predeployed `FrameHelper` to the `LeanFrameOnlyAccount`
