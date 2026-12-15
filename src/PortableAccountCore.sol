@@ -21,6 +21,11 @@ abstract contract PortableAccountCore is IPortableAccountCore {
         return _signers();
     }
 
+    /// @inheritdoc IPortableAccountCore
+    function updateNonce() public view returns (uint256) {
+        return _layout().updateNonce;
+    }
+
     function _signers() internal view returns (Signer[] storage) {
         return _layout().signers;
     }
@@ -37,6 +42,7 @@ abstract contract PortableAccountCore is IPortableAccountCore {
 
     function _replaceSigners(Signer[] memory list) internal {
         Layout storage layout = _layout();
+        if (layout.signers.length != 0) ++layout.updateNonce;
         for (uint256 i; i < layout.signers.length; ++i) {
             Signer storage signer = layout.signers[i];
             emit SignerRemoved(signer.verifier, signer.key);
@@ -60,6 +66,12 @@ abstract contract PortableAccountCore is IPortableAccountCore {
     /// @inheritdoc IPortableAccountCore
     function migrate(address target, bytes calldata initData) external {
         _authorizeMigration();
+        _migrate(target, initData);
+    }
+
+    /// @dev The caller must authorize the entire operation under the original signer policy.
+    ///      An explicit rotation may have already installed a new list for the destination.
+    function _migrate(address target, bytes calldata initData) internal {
         bool delegated = _isDelegated();
         require(delegated || ERC1967Utils.getImplementation() == IMPLEMENTATION, NotPortableAccount());
         require(target.code.length != 0 && target.code[0] != 0xef, InvalidImplementation(target));
@@ -72,11 +84,14 @@ abstract contract PortableAccountCore is IPortableAccountCore {
             revert InvalidImplementation(target);
         }
 
-        // SETSELFDELEGATE takes effect at the end of the frame. Use the same setup order for proxies.
+        // Consume the migration before setup can call out. Reject nested updates even if they restore the list.
+        uint256 nonce = ++_layout().updateNonce;
         if (initData.length != 0) {
             Address.functionDelegateCall(target, initData);
             require(keccak256(abi.encode(current)) == keccak256(abi.encode(_signers())), SignersChanged());
+            require(updateNonce() == nonce, UpdateNonceChanged());
         }
+        // SETSELFDELEGATE takes effect at the end of the frame. Use the same setup order for proxies.
         emit Migrated(target);
         if (delegated) _setSelfDelegate(target);
         else ERC1967Utils.upgradeToAndCall(target, "");

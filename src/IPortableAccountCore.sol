@@ -18,6 +18,7 @@ interface IPortableAccountCore {
     /// @custom:storage-location erc7201:leanaccount.storage.LeanAccount
     struct Layout {
         Signer[] signers;
+        uint256 updateNonce;
     }
 
     event SignerAdded(IVerifier indexed verifier, bytes key);
@@ -34,8 +35,13 @@ interface IPortableAccountCore {
     error InvalidImplementation(address implementation);
     error NotPortableAccount();
     error SignersChanged();
+    error UpdateNonceChanged();
 
     function signers() external view returns (Signer[] memory);
+
+    /// @notice Starts at zero after initialization. Each rotation and each migration adds one.
+    ///         Independent of the transport's transaction or UserOperation nonce.
+    function updateNonce() external view returns (uint256);
 
     /// @notice Run the destination's optional setup and switch code in one operation.
     ///         The user must trust the destination code, which gains full control of the account.

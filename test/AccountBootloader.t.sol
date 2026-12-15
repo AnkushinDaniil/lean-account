@@ -7,7 +7,11 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {Deploy} from "../script/Deploy.s.sol";
-import {AccountBootloader} from "../src/AccountBootloader.sol";
+import {Bootloader} from "../src/Bootloader.sol";
+import {BootloaderFactory} from "../src/BootloaderFactory.sol";
+import {Factory4337} from "../src/factories/Factory4337.sol";
+import {FactoryFrames} from "../src/factories/FactoryFrames.sol";
+import {Boot4337} from "../src/boot/Boot4337.sol";
 import {IPortableAccountCore, IPortableImplementation, SIGNER_STORAGE} from "../src/IPortableAccountCore.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
@@ -61,9 +65,9 @@ contract AccountBootloaderTest is Setup {
     }
 
     function test_addressCommitsOnlyToInitialKeysForThisRecipe() public view {
-        bytes memory init = abi.encodeCall(factory.initializeBootloader, (alice, SEED, ROOT));
-        bytes memory creation = abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(factory), init));
-        bytes32 hash = keccak256(abi.encodePacked(hex"ff", address(factory), bytes32(0), keccak256(creation)));
+        bytes memory init = abi.encodeCall(bootloader.initializeBootloader, (factory.hybridSigners(alice, SEED, ROOT)));
+        bytes memory creation = abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(bootloader), init));
+        bytes32 hash = keccak256(abi.encodePacked(hex"ff", address(issuer), bytes32(0), keccak256(creation)));
         address predicted = factory.getAddress(alice, SEED, ROOT);
         assertEq(predicted, address(uint160(uint256(hash))));
         assertNotEq(predicted, factory.getAddress(recipient, SEED, ROOT));
@@ -74,34 +78,49 @@ contract AccountBootloaderTest is Setup {
 
     function test_sameRecipeOnAnotherChainWithoutEntryPoint() public {
         uint256 before = vm.snapshotState();
-        AccountBootloader first = new AccountBootloader{salt: 0}();
-        // Even different bootloader addresses share the same two independent deployments.
-        assertNotEq(address(first), address(factory));
-        assertEq(address(first.ecdsaVerifier()), address(ecdsaVerifier));
-        assertEq(address(first.leanSphincsVerifier()), address(leanSphincsVerifier));
-        address predicted = first.getAddress(alice, SEED, ROOT);
-        address ecdsa = address(first.ecdsaVerifier());
-        address pq = address(first.leanSphincsVerifier());
-        address helper = first.frameHelper();
-        bytes32 codeHash = address(first).codehash;
+        BootloaderFactory first = new BootloaderFactory{salt: 0}();
+        Factory4337 erc = new Factory4337(first);
+        Bootloader initial = first.bootloader();
+        address predicted = erc.getAddress(alice, SEED, ROOT);
+        address helper = initial.frameHelper();
+        bytes32 codeHash = address(initial).codehash;
         vm.prank(address(entryPoint.senderCreator()));
-        assertEq(first.createAccount(alice, SEED, ROOT), predicted);
+        assertEq(erc.createAccount(alice, SEED, ROOT), predicted);
         assertTrue(vm.revertToState(before));
 
         vm.chainId(block.chainid + 1);
         vm.etch(address(entryPoint), "");
-        AccountBootloader second = new AccountBootloader{salt: 0}();
+        BootloaderFactory second = new BootloaderFactory{salt: 0}();
+        FactoryFrames nativeFactory = new FactoryFrames(second);
         assertEq(address(first), address(second));
-        assertEq(address(second).codehash, codeHash);
-        assertEq(address(second.ecdsaVerifier()), ecdsa);
-        assertEq(address(second.leanSphincsVerifier()), pq);
-        assertEq(second.frameHelper(), helper);
-        assertEq(second.getAddress(alice, SEED, ROOT), predicted);
+        assertEq(address(initial), address(second.bootloader()));
+        assertEq(address(initial).codehash, codeHash);
+        assertEq(initial.frameHelper(), helper);
+        assertEq(nativeFactory.getAddress(alice, SEED, ROOT), predicted);
         vm.prank(address(0xaa));
-        assertEq(second.createAccountFrames(alice, SEED, ROOT), predicted);
+        assertEq(nativeFactory.createAccount(alice, SEED, ROOT), predicted);
     }
 
-    function test_bootloaderRequiresExactVerifierCode() public {
+    function test_changingAdaptersLeavesTheAddressAndAuthorityAlone() public {
+        Factory4337 another = new Factory4337(issuer);
+        address predicted = another.getAddress(alice, SEED, ROOT);
+        assertNotEq(address(another), address(factory));
+        assertEq(predicted, framesFactory.getAddress(alice, SEED, ROOT));
+        assertEq(predicted, factory.getAddress(alice, SEED, ROOT));
+        IPortableAccountCore.Signer[] memory initial = factory.hybridSigners(alice, SEED, ROOT);
+        assertEq(issuer.getAddress(initial), predicted);
+        vm.prank(recipient);
+        assertEq(issuer.create(initial), predicted);
+        Bootloader boot = Bootloader(payable(predicted));
+        assertEq(boot.implementation(), address(bootloader));
+        _assertSigners(boot, initial);
+        assertEq(boot.updateNonce(), 0);
+        vm.prank(recipient);
+        vm.expectRevert(IPortableAccountCore.NotSelf.selector);
+        boot.migrate(address(implementation), "");
+    }
+
+    function test_canonicalProfileRequiresExactVerifierCode() public {
         address[3] memory dependencies = [address(ecdsaVerifier), address(leanSphincsVerifier), address(leanSphincs)];
         for (uint256 i; i < dependencies.length; ++i) {
             address dependency = dependencies[i];
@@ -109,10 +128,10 @@ contract AccountBootloaderTest is Setup {
             bytes memory err = abi.encodeWithSelector(CanonicalVerifiers.UnexpectedVerifierCode.selector, dependency);
             vm.etch(dependency, "");
             vm.expectRevert(err);
-            new AccountBootloader();
+            factory.getAddress(alice, SEED, ROOT);
             vm.etch(dependency, hex"00");
             vm.expectRevert(err);
-            new AccountBootloader();
+            factory.getAddress(alice, SEED, ROOT);
             vm.etch(dependency, expected);
         }
     }
@@ -128,25 +147,23 @@ contract AccountBootloaderTest is Setup {
     }
 
     function test_constructionGuardsAndCanonicalSigners() public {
-        vm.expectRevert(AccountBootloader.NotSenderCreator.selector);
+        vm.expectRevert(Factory4337.NotSenderCreator.selector);
         factory.createAccount(alice, SEED, ROOT);
         vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
-        factory.createAccountFrames(alice, SEED, ROOT);
-        vm.expectRevert(AccountBootloader.NotCreatingProxy.selector);
-        factory.initializeBootloader(alice, SEED, ROOT);
+        framesFactory.createAccount(alice, SEED, ROOT);
+        IPortableAccountCore.Signer[] memory initial = factory.hybridSigners(alice, SEED, ROOT);
+        vm.expectRevert(Bootloader.NotCreatingProxy.selector);
+        bootloader.initializeBootloader(initial);
 
         address creator = address(entryPoint.senderCreator());
         vm.prank(creator);
-        AccountBootloader boot = AccountBootloader(payable(factory.createAccount(alice, SEED, ROOT)));
-        assertEq(boot.implementation(), address(factory));
-        assertEq(factory.signers().length, 0);
+        Bootloader boot = Bootloader(payable(factory.createAccount(alice, SEED, ROOT)));
+        assertEq(boot.implementation(), address(bootloader));
+        assertEq(bootloader.signers().length, 0);
         _assertSigners(boot, factory.hybridSigners(alice, SEED, ROOT));
-        vm.prank(creator);
-        vm.expectRevert(AccountBootloader.NotFactory.selector);
-        boot.createAccount(recipient, SEED, ROOT);
-        vm.prank(address(factory));
-        vm.expectRevert(AccountBootloader.NotCreatingProxy.selector);
-        boot.initializeBootloader(recipient, SEED, ROOT);
+        vm.prank(address(issuer));
+        vm.expectRevert(Bootloader.NotCreatingProxy.selector);
+        boot.initializeBootloader(initial);
         vm.expectRevert(IPortableAccountCore.NotSelf.selector);
         boot.migrate(address(implementation), "");
         vm.prank(creator);
@@ -172,9 +189,9 @@ contract AccountBootloaderTest is Setup {
         PackedUserOperation memory op = _boot(address(implementation), "", key);
         vm.deal(op.sender, 10 ether);
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        assertLe(abi.encode(op).length, 8192);
-        vm.expectEmit(address(factory));
-        emit AccountBootloader.AccountCreated(op.sender);
+        assertEq(abi.encode(op).length, 6432);
+        vm.expectEmit(address(issuer));
+        emit BootloaderFactory.AccountCreated(op.sender);
         vm.expectEmit(op.sender);
         emit IPortableAccountCore.Migrated(address(implementation));
         _handle(op);
@@ -183,8 +200,11 @@ contract AccountBootloaderTest is Setup {
         LeanAccountWith4337 account = LeanAccountWith4337(payable(op.sender));
         assertEq(account.implementation(), address(implementation));
         assertEq(entryPoint.getNonce(op.sender, 0), 1);
+        assertEq(account.updateNonce(), 1);
         _assertSigners(account, _hybridSigners(alice, key));
         assertEq(uint256(vm.load(op.sender, SIGNER_STORAGE)), 2);
+        // The dynamic array and all its elements retain their original storage addresses.
+        assertEq(uint256(vm.load(op.sender, bytes32(uint256(SIGNER_STORAGE) + 1))), 1);
         vm.prank(address(entryPoint.senderCreator()));
         assertEq(factory.createAccount(alice, key.pkSeed, key.pkRoot), op.sender);
         assertEq(account.implementation(), address(implementation));
@@ -192,6 +212,47 @@ contract AccountBootloaderTest is Setup {
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
         assertEq(recipient.balance, 1 ether);
+    }
+
+    function test_singleHybridAuthorizationInstallsAndPaysInFirstOperation() public {
+        LeanSphincsSigner.Key memory key = _key("first payment");
+        bytes memory payment = abi.encodeCall(BaseAccount.execute, (recipient, 1 ether, ""));
+        PackedUserOperation memory op = _boot(address(implementation), payment, key);
+        vm.deal(op.sender, 10 ether);
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        assertEq(op.signature.length, 2 + ECDSA_SIGNATURE + 2 + LEAN_SPHINCS_SIGNATURE);
+        assertEq(abi.encode(op).length, 6592);
+        bytes memory changed = abi.encodeCall(BaseAccount.execute, (recipient, 2 ether, ""));
+        op.callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), changed));
+        _expectFailedOp("AA24 signature error");
+        _handle(op);
+        assertEq(op.sender.code.length, 0);
+        op.callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), payment));
+        _handle(op);
+        assertEq(recipient.balance, 1 ether);
+        assertEq(LeanAccountWith4337(payable(op.sender)).implementation(), address(implementation));
+        _assertSigners(IPortableAccountCore(op.sender), _hybridSigners(alice, key));
+    }
+
+    function test_failedFirstPaymentRollsBackWalletAndCanRetry() public {
+        LeanSphincsSigner.Key memory key = _key("failed payment");
+        bytes memory payment = abi.encodeCall(BaseAccount.execute, (recipient, 20 ether, ""));
+        PackedUserOperation memory op = _boot(address(implementation), payment, key);
+        vm.deal(op.sender, 10 ether);
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        _handle(op);
+        assertEq(recipient.balance, 0);
+        LeanAccountWith4337 account = LeanAccountWith4337(payable(op.sender));
+        assertEq(account.implementation(), address(bootloader));
+        assertEq(account.updateNonce(), 0);
+        vm.deal(op.sender, 30 ether);
+        op = _boot(address(implementation), payment, key);
+        assertEq(op.initCode.length, 0);
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        _handle(op);
+        assertEq(account.implementation(), address(implementation));
+        assertEq(recipient.balance, 20 ether);
+        assertEq(account.updateNonce(), 1);
     }
 
     function test_sponsoredFirstOperationCanInstallFramesOnlyWithSetup() public {
@@ -238,18 +299,18 @@ contract AccountBootloaderTest is Setup {
 
     function test_bootDoesNotValidateAnOrdinaryCall() public {
         vm.prank(address(entryPoint.senderCreator()));
-        AccountBootloader boot = AccountBootloader(payable(factory.createAccount(alice, SEED, ROOT)));
+        Bootloader boot = Bootloader(payable(factory.createAccount(alice, SEED, ROOT)));
         PackedUserOperation memory op = _op(address(boot), "", abi.encodeCall(BaseAccount.execute, (recipient, 1, "")));
-        vm.expectRevert(AccountBootloader.NotEntryPoint.selector);
+        vm.expectRevert(Boot4337.NotEntryPoint.selector);
         boot.validateUserOp(op, bytes32(0), 0);
         vm.prank(address(entryPoint));
-        vm.expectRevert(AccountBootloader.MigrationRequired.selector);
+        vm.expectRevert(Boot4337.MigrationRequired.selector);
         boot.validateUserOp(op, bytes32(0), 0);
     }
 
     function test_migrationRefusesAnotherProxyAndAnIncompatibleLayout() public {
         vm.prank(address(entryPoint.senderCreator()));
-        AccountBootloader boot = AccountBootloader(payable(factory.createAccount(alice, SEED, ROOT)));
+        Bootloader boot = Bootloader(payable(factory.createAccount(alice, SEED, ROOT)));
         address proxy = address(_create(boot.signers()));
         address wrongLayout = address(new DifferentLayout());
 
@@ -259,7 +320,7 @@ contract AccountBootloaderTest is Setup {
         vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidImplementation.selector, wrongLayout));
         boot.migrate(wrongLayout, "");
         vm.stopPrank();
-        assertEq(boot.implementation(), address(factory));
+        assertEq(boot.implementation(), address(bootloader));
         _assertSigners(boot, factory.hybridSigners(alice, SEED, ROOT));
     }
 
@@ -275,8 +336,8 @@ contract AccountBootloaderTest is Setup {
             digest, op.sender, 0, abi.encodeWithSelector(IPortableAccountCore.SignersChanged.selector)
         );
         _handle(op);
-        AccountBootloader boot = AccountBootloader(payable(op.sender));
-        assertEq(boot.implementation(), address(factory));
+        Bootloader boot = Bootloader(payable(op.sender));
+        assertEq(boot.implementation(), address(bootloader));
         _assertSigners(boot, _hybridSigners(alice, key));
 
         op = _boot(address(implementation), "", key);

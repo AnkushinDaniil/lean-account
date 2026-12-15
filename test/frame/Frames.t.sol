@@ -21,8 +21,8 @@ contract NoFrameVerifier is IVerifier {
         return true;
     }
 
-    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bool) {
-        return true;
+    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bytes4) {
+        return this.verify.selector;
     }
 }
 
@@ -39,8 +39,8 @@ contract ThirdScheme is IVerifier, IFrameVerifier {
         return key.length == 32;
     }
 
-    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bool) {
-        return true;
+    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bytes4) {
+        return this.verify.selector;
     }
 
     function frameClaim(bytes calldata key) external view returns (address, bytes32) {

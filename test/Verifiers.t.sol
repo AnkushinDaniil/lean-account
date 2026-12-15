@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
@@ -8,6 +9,9 @@ import {Setup} from "./utils/Setup.sol";
 /// The two verifiers of the accounts, and the code that runs in a validation.
 contract VerifiersTest is Setup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
+
+    bytes4 private constant VALID = IERC7913SignatureVerifier.verify.selector;
+    bytes4 private constant INVALID = 0xffffffff;
 
     /// The order of secp256k1.
     uint256 constant N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
@@ -28,28 +32,30 @@ contract VerifiersTest is Setup {
         bytes32 hash = keccak256("an operation");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(aliceKey, hash);
         bytes memory signature = abi.encodePacked(r, s, v);
-        assertTrue(ecdsaVerifier.verify(key, hash, signature));
+        assertEq(ecdsaVerifier.verify(key, hash, signature), VALID);
 
-        assertFalse(ecdsaVerifier.verify(key, keccak256("another operation"), signature), "another hash");
-        assertFalse(ecdsaVerifier.verify(abi.encodePacked(makeAddr("bob")), hash, signature), "another key");
-        assertFalse(ecdsaVerifier.verify(abi.encode(alice), hash, signature), "the key in a word");
-        assertFalse(ecdsaVerifier.verify("", hash, signature), "no key");
+        assertEq(ecdsaVerifier.verify(key, keccak256("another operation"), signature), INVALID, "another hash");
+        assertEq(ecdsaVerifier.verify(abi.encodePacked(makeAddr("bob")), hash, signature), INVALID, "another key");
+        assertEq(ecdsaVerifier.verify(abi.encode(alice), hash, signature), INVALID, "the key in a word");
+        assertEq(ecdsaVerifier.verify("", hash, signature), INVALID, "no key");
         for (uint256 at = 0; at < 65; at++) {
-            assertFalse(ecdsaVerifier.verify(key, hash, _flipped(signature, at, at % 8)), "a bit");
+            assertEq(ecdsaVerifier.verify(key, hash, _flipped(signature, at, at % 8)), INVALID, "a bit");
         }
         // the other signature of the same hash by the same key (n - s, the other v), which ecrecover takes: its s is
         // in the upper half
         bytes32 highS = bytes32(N - uint256(s));
         uint8 otherV = v == 27 ? 28 : 27;
         assertEq(ecrecover(hash, otherV, r, highS), alice);
-        assertFalse(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, highS, otherV)), "a high s");
-        assertFalse(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s, uint8(v - 27))), "v of 0 or 1");
-        assertFalse(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s)), "64 bytes");
-        assertFalse(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s, v, hex"00")), "66 bytes");
-        assertFalse(ecdsaVerifier.verify(key, hash, ""), "nothing");
-        assertFalse(ecdsaVerifier.verify(key, hash, new bytes(65)), "zeros");
+        assertEq(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, highS, otherV)), INVALID, "a high s");
+        assertEq(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s, uint8(v - 27))), INVALID, "v of 0 or 1");
+        assertEq(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s)), INVALID, "64 bytes");
+        assertEq(ecdsaVerifier.verify(key, hash, abi.encodePacked(r, s, v, hex"00")), INVALID, "66 bytes");
+        assertEq(ecdsaVerifier.verify(key, hash, ""), INVALID, "nothing");
+        assertEq(ecdsaVerifier.verify(key, hash, new bytes(65)), INVALID, "zeros");
         // zeros recover to no address: not a signature under the zero address either
-        assertFalse(ecdsaVerifier.verify(abi.encodePacked(address(0)), hash, new bytes(65)), "zeros, the zero address");
+        assertEq(
+            ecdsaVerifier.verify(abi.encodePacked(address(0)), hash, new bytes(65)), INVALID, "zeros, the zero address"
+        );
     }
 
     function testFuzz_ecdsa_verify(uint256 privateKey, bytes32 hash, bytes32 otherHash) public view {
@@ -58,8 +64,8 @@ contract VerifiersTest is Setup {
         bytes memory key = abi.encodePacked(vm.addr(privateKey));
         bytes memory signature = _ecdsa(privateKey, hash);
         assertTrue(ecdsaVerifier.isKey(key));
-        assertTrue(ecdsaVerifier.verify(key, hash, signature));
-        assertFalse(ecdsaVerifier.verify(key, otherHash, signature));
+        assertEq(ecdsaVerifier.verify(key, hash, signature), VALID);
+        assertEq(ecdsaVerifier.verify(key, otherHash, signature), INVALID);
     }
 
     // ------------------------------------------------------------------ leanSphincs
@@ -85,26 +91,41 @@ contract VerifiersTest is Setup {
         bytes memory signature = key.sign(hash, 0);
         assertEq(signature.length, LEAN_SPHINCS_SIGNATURE);
         assertTrue(leanSphincs.verify(key.pkSeed, key.pkRoot, hash, 0, signature));
-        assertTrue(leanSphincsVerifier.verify(publicKey, hash, signature));
+        assertEq(leanSphincsVerifier.verify(publicKey, hash, signature), VALID);
 
-        assertFalse(leanSphincsVerifier.verify(publicKey, keccak256("another operation"), signature), "another hash");
-        assertFalse(leanSphincsVerifier.verify(publicKey, hash, key.sign(hash, 0x00000001)), "another end of message");
-        assertFalse(leanSphincsVerifier.verify(publicKey, hash, key.sign(hash, 0x80000000)), "another end of message");
-        assertFalse(leanSphincsVerifier.verify(_publicKey(_key("mallory")), hash, signature), "another key");
-        assertFalse(
-            leanSphincsVerifier.verify(abi.encodePacked(key.pkRoot, key.pkSeed), hash, signature), "root || seed"
+        assertEq(
+            leanSphincsVerifier.verify(publicKey, keccak256("another operation"), signature), INVALID, "another hash"
         );
-        assertFalse(
-            leanSphincsVerifier.verify(abi.encodePacked(publicKey, hex"00"), hash, signature), "37 bytes of key"
+        assertEq(
+            leanSphincsVerifier.verify(publicKey, hash, key.sign(hash, 0x00000001)), INVALID, "another end of message"
         );
-        assertFalse(leanSphincsVerifier.verify(abi.encodePacked(key.pkSeed), hash, signature), "18 bytes of key");
-        assertFalse(leanSphincsVerifier.verify("", hash, signature), "no key");
+        assertEq(
+            leanSphincsVerifier.verify(publicKey, hash, key.sign(hash, 0x80000000)), INVALID, "another end of message"
+        );
+        assertEq(leanSphincsVerifier.verify(_publicKey(_key("mallory")), hash, signature), INVALID, "another key");
+        assertEq(
+            leanSphincsVerifier.verify(abi.encodePacked(key.pkRoot, key.pkSeed), hash, signature),
+            INVALID,
+            "root || seed"
+        );
+        assertEq(
+            leanSphincsVerifier.verify(abi.encodePacked(publicKey, hex"00"), hash, signature),
+            INVALID,
+            "37 bytes of key"
+        );
+        assertEq(leanSphincsVerifier.verify(abi.encodePacked(key.pkSeed), hash, signature), INVALID, "18 bytes of key");
+        assertEq(leanSphincsVerifier.verify("", hash, signature), INVALID, "no key");
+        assertEq(
+            leanSphincsVerifier.verify(abi.encodePacked(key.pkSeed, bytes18(0)), hash, signature),
+            INVALID,
+            "a zero root"
+        );
         for (uint256 at = 0; at < LEAN_SPHINCS_SIGNATURE; at += 53) {
-            assertFalse(leanSphincsVerifier.verify(publicKey, hash, _flipped(signature, at, at % 8)), "a bit");
+            assertEq(leanSphincsVerifier.verify(publicKey, hash, _flipped(signature, at, at % 8)), INVALID, "a bit");
         }
-        assertFalse(leanSphincsVerifier.verify(publicKey, hash, bytes.concat(signature, hex"00")), "a byte more");
-        assertFalse(leanSphincsVerifier.verify(publicKey, hash, ""), "nothing");
-        assertFalse(leanSphincsVerifier.verify(publicKey, hash, new bytes(LEAN_SPHINCS_SIGNATURE)), "zeros");
+        assertEq(leanSphincsVerifier.verify(publicKey, hash, bytes.concat(signature, hex"00")), INVALID, "a byte more");
+        assertEq(leanSphincsVerifier.verify(publicKey, hash, ""), INVALID, "nothing");
+        assertEq(leanSphincsVerifier.verify(publicKey, hash, new bytes(LEAN_SPHINCS_SIGNATURE)), INVALID, "zeros");
     }
 
     /// The signatures of leanSphincs's reference signer (script/kat.py), each of hash || 0x00000000.
@@ -119,8 +140,8 @@ contract VerifiersTest is Setup {
             bytes32 hash = vm.parseJsonBytes32(json, string.concat(at, "userOpHash"));
             bytes memory signature = vm.parseJsonBytes(json, string.concat(at, "signature"));
             assertTrue(leanSphincsVerifier.isKey(key));
-            assertTrue(leanSphincsVerifier.verify(key, hash, signature));
-            assertFalse(leanSphincsVerifier.verify(key, hash, _flipped(signature, 777 * (i + 1), 3)));
+            assertEq(leanSphincsVerifier.verify(key, hash, signature), VALID);
+            assertEq(leanSphincsVerifier.verify(key, hash, _flipped(signature, 777 * (i + 1), 3)), INVALID);
         }
     }
 
@@ -219,7 +240,7 @@ contract VerifiersTest is Setup {
         assertGt(inLeanSphincs[0x20], 0, "KECCAK256");
     }
 
-    /// The factory has no storage: making an account reads and writes none of it.
+    /// Account creation uses storage only on the newly created proxy.
     function test_theFactoryReadsAndWritesNoStorage() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         vm.record();
@@ -229,7 +250,11 @@ contract VerifiersTest is Setup {
         vm.stopPrank();
         factory.getAddress(alice, key.pkSeed, key.pkRoot);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
-        assertEq(reads.length + writes.length, 0);
+        assertEq(reads.length + writes.length, 0, "ERC-4337 factory");
+        (reads, writes) = vm.accesses(address(issuer));
+        assertEq(reads.length + writes.length, 0, "CREATE2 issuer");
+        (reads, writes) = vm.accesses(address(bootloader));
+        assertEq(reads.length + writes.length, 0, "bootloader");
         (reads, writes) = vm.accesses(address(implementation));
         assertEq(reads.length + writes.length, 0, "the implementation");
     }

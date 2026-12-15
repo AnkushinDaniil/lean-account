@@ -89,6 +89,23 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
     /// @notice Replace the signer list via a self-call. The current signers authorize the UserOperation.
     ///         Pass the new signers' proofs here, or an empty array after registering them separately.
     function setSigners4337(Signer[] memory signers_, bytes[] calldata proofs) external onlySelf {
+        _setSigners4337(signers_, proofs);
+    }
+
+    /// @notice Use directly as UserOperation callData. The current signers authorize the entire
+    ///         operation. The proposed signers prove possession as in setSigners4337.
+    function setSignersAndMigrate4337(
+        Signer[] memory next,
+        bytes[] calldata proofs,
+        address target,
+        bytes calldata initData
+    ) external {
+        _requireFromEntryPoint();
+        _setSigners4337(next, proofs);
+        _migrate(target, initData);
+    }
+
+    function _setSigners4337(Signer[] memory signers_, bytes[] calldata proofs) private {
         _checkSigners(signers_);
         bytes32 digest = setSignersHash(signers_);
         SignerProofs storage signerProofs = _signerProofs();
@@ -123,7 +140,7 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
     function _requireSignerProofs(Signer[] memory signers_, bytes[] calldata proofs, bytes32 digest) private view {
         require(proofs.length == signers_.length, InvalidProof());
         for (uint256 i = 0; i < signers_.length; ++i) {
-            require(signers_[i].verifier.verify(signers_[i].key, digest, proofs[i]), InvalidProof());
+            require(SignerValidation.verify(signers_[i], digest, proofs[i]), InvalidProof());
         }
     }
 

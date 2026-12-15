@@ -22,8 +22,14 @@ contract LeanAccount is FrameValidation, TokenCallbackHandler, IPortableImplemen
     /// @notice Replace the signer list in a self-call. The same transaction must prove claims under every
     ///         current signer and every proposed signer, even when execution has already been approved.
     function setSigners(Signer[] calldata signers_) external onlySelf {
-        bytes32 sigHash = _requireCurrentClaims();
-        _setFrameSigners(signers_, sigHash);
+        _setFrameSigners(signers_, _requireCurrentClaims());
+    }
+
+    /// @notice Rotate and migrate in one SENDER self-call. All current and proposed signers must
+    ///         prove claims for the same transaction. The destination must accept the new list.
+    function setSignersAndMigrate(Signer[] calldata next, address target, bytes calldata initData) external onlySelf {
+        _setFrameSigners(next, _requireCurrentClaims());
+        _migrate(target, initData);
     }
 
     function checkSigners(Signer[] calldata current) external view returns (bytes32) {

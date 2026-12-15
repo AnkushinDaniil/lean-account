@@ -43,9 +43,10 @@ contract LeanSphincsVerifier is IVerifier, IFrameVerifier {
 
     /// @dev A `bytes18` widens to a word with zeros after it, which is how the verifier takes the two halves of
     ///      the key; the bytes 32 to 35 of the message are the zeros of `m1`.
-    function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external view returns (bool) {
-        if (key.length != 36) return false;
-        return leanSphincs.verify(bytes18(key[:18]), bytes18(key[18:]), hash, 0, signature);
+    function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external view returns (bytes4) {
+        if (!isKey(key)) return 0xffffffff;
+        if (!leanSphincs.verify(bytes18(key[:18]), bytes18(key[18:]), hash, 0, signature)) return 0xffffffff;
+        return this.verify.selector;
     }
 
     function frameClaim(bytes calldata key) external view returns (address, bytes32) {

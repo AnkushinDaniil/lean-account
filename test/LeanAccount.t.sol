@@ -7,6 +7,7 @@ import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IERC1967} from "@openzeppelin/contracts/interfaces/IERC1967.sol";
+import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
@@ -24,7 +25,7 @@ contract RevertingVerifier is IVerifier, IFrameVerifier {
         return true;
     }
 
-    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bool) {
+    function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bytes4) {
         revert("the second verifier was called");
     }
 
@@ -209,8 +210,32 @@ contract LeanAccountTest is Setup {
 
         PackedUserOperation memory op = _op(address(account), "", "");
         op.signature = _pack(new bytes(65), hex"00");
+        vm.expectCall(address(list[1].verifier), abi.encodePacked(IERC7913SignatureVerifier.verify.selector), 0);
         vm.prank(address(entryPoint));
         assertEq(account.validateUserOp(op, bytes32(0), 0), SIG_VALIDATION_FAILED);
+    }
+
+    function test_validateUserOp_requiresExactERC7913MagicAndRejectsLegacyBool() public {
+        IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](1);
+        list[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
+        LeanAccountWith4337 account = _create(list);
+        bytes32 hash = keccak256("an operation");
+        bytes memory signature = _pack(_ecdsa(aliceKey, hash));
+        assertEq(_validate(account, hash, signature), SIG_VALIDATION_SUCCESS);
+
+        bytes4 magic = IERC7913SignatureVerifier.verify.selector;
+        bytes[4] memory invalid = [
+            abi.encode(true),
+            abi.encodePacked(magic),
+            abi.encode(bytes32(magic) | bytes32(uint256(1))),
+            abi.encode(magic, bytes32(0))
+        ];
+        for (uint256 i; i < invalid.length; ++i) {
+            vm.mockCall(address(ecdsaVerifier), magic, invalid[i]);
+            assertEq(_validate(account, hash, signature), SIG_VALIDATION_FAILED);
+        }
+        vm.mockCallRevert(address(ecdsaVerifier), magic, abi.encode(magic));
+        assertEq(_validate(account, hash, signature), SIG_VALIDATION_FAILED);
     }
 
     function test_handleOps_refusesAChangedOperation() public {

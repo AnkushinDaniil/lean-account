@@ -11,7 +11,10 @@ import {Deploy} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {AccountBootloader} from "../../src/AccountBootloader.sol";
+import {Bootloader} from "../../src/Bootloader.sol";
+import {BootloaderFactory} from "../../src/BootloaderFactory.sol";
+import {Factory4337} from "../../src/factories/Factory4337.sol";
+import {FactoryFrames} from "../../src/factories/FactoryFrames.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
@@ -45,7 +48,10 @@ abstract contract Setup is Test {
     IVerifier leanSphincsVerifier;
     IVerifier ecdsaVerifier;
     LeanAccountWith4337 implementation;
-    AccountBootloader factory;
+    BootloaderFactory issuer;
+    Bootloader bootloader;
+    Factory4337 factory;
+    FactoryFrames framesFactory;
     Counter counter;
 
     address bundler = makeAddr("bundler");
@@ -58,14 +64,17 @@ abstract contract Setup is Test {
 
     function setUp() public virtual {
         new Deploy().deployVerifiers();
-        factory = new AccountBootloader();
-        address canonical = address(factory.entryPoint());
+        issuer = new BootloaderFactory();
+        bootloader = issuer.bootloader();
+        factory = new Factory4337(issuer);
+        framesFactory = new FactoryFrames(issuer);
+        address canonical = address(bootloader.entryPoint());
         vm.setNonce(canonical, 1);
         deployCodeTo("EntryPoint.sol:EntryPoint", canonical);
         entryPoint = EntryPoint(payable(canonical));
         leanSphincsProof = address(0x81a3);
         vm.etch(leanSphincsProof, _deploy(FrameCode.LEAN_SPHINCS_PROOF).code);
-        frameHelper = factory.frameHelper();
+        frameHelper = bootloader.frameHelper();
         ecdsaVerifier = factory.ecdsaVerifier();
         leanSphincsVerifier = factory.leanSphincsVerifier();
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
@@ -134,7 +143,7 @@ abstract contract Setup is Test {
         return _createAs(signers, address(implementation));
     }
 
-    /// A live account fixture, independent of the fixed hybrid boot profile.
+    /// A live account fixture, independent of the factory deployment path.
     function _createAs(IPortableAccountCore.Signer[] memory signers, address target)
         internal
         returns (LeanAccountWith4337 account)

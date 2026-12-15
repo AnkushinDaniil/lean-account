@@ -4,14 +4,17 @@ pragma solidity ^0.8.28;
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {AccountBootloader} from "../../src/AccountBootloader.sol";
+import {Bootloader} from "../../src/Bootloader.sol";
+import {BootFrames} from "../../src/boot/BootFrames.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
+import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {FrameModel, LeanAccountHarness} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
 
 /// Run the bootloader's validation in the new proxy, substituting only the Frame instructions.
-contract FrameBootloaderHarness is AccountBootloader {
+contract FrameBootloaderHarness is Bootloader {
     FrameModel immutable MODEL;
 
     constructor(FrameModel model) {
@@ -36,7 +39,10 @@ contract FrameBootloaderTest is FrameSetup {
 
     function setUp() public override {
         super.setUp();
-        factory = new FrameBootloaderHarness(model);
+        // Preserve the real factory, CREATE2 recipe and implementation address.
+        vm.startPrank(address(issuer));
+        deployCodeTo("Bootloader.t.sol:FrameBootloaderHarness", abi.encode(model), address(bootloader));
+        vm.stopPrank();
         frames = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model);
     }
 
@@ -60,8 +66,63 @@ contract FrameBootloaderTest is FrameSetup {
         _proveHybrid(sender, key);
         model.deployFrame();
         vm.prank(FRAME_ENTRY_POINT);
-        assertEq(factory.createAccountFrames(alice, key.pkSeed, key.pkRoot), sender);
-        assertEq(LeanAccount(payable(sender)).implementation(), address(factory));
+        assertEq(framesFactory.createAccount(alice, key.pkSeed, key.pkRoot), sender);
+        assertEq(LeanAccount(payable(sender)).implementation(), address(bootloader));
+    }
+
+    function _deployForSigners(address sender, IPortableAccountCore.Signer[] memory list) private {
+        model.deployFrame();
+        vm.prank(FRAME_ENTRY_POINT);
+        assertEq(framesFactory.createAccountForSigners(list), sender);
+        _assertSigners(IPortableAccountCore(sender), list);
+    }
+
+    function test_genericBootRequiresEveryClaimAndPreservesSignerOrder() public {
+        (address bob, uint256 bobKey) = makeAddrAndKey("bob");
+        (address carol, uint256 carolKey) = makeAddrAndKey("carol");
+        IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](3);
+        list[0] = _signer(ecdsaVerifier, abi.encodePacked(bob));
+        list[1] = _signer(ecdsaVerifier, abi.encodePacked(carol));
+        list[2] = _signer(ecdsaVerifier, aliceBytes);
+        address sender = factory.getAddressForSigners(list);
+        vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
+        framesFactory.createAccountForSigners(list);
+
+        vm.deal(sender, 1 ether);
+        uint256 before = vm.snapshotState();
+        bytes32 digest = _begin(sender);
+        _proveEcdsa(bobKey, 0, digest);
+        _proveEcdsa(carolKey, 0, digest);
+        _deployForSigners(sender, list);
+        model.thenFrame(SENDER, sender, 0, abi.encodeCall(IPortableAccountCore.migrate, (address(frames), "")));
+        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, _missing(2, SECP256K1_VERIFIER, aliceWord));
+        assertFalse(model.senderApproved());
+
+        // A failed VERIFY invalidates the whole transaction, including its deployment frame.
+        assertTrue(vm.revertToState(before));
+        digest = _begin(sender);
+        _proveEcdsa(aliceKey, 0, digest);
+        _proveEcdsa(bobKey, 0, digest);
+        _proveEcdsa(carolKey, 0, digest);
+        _deployForSigners(sender, list);
+        _install(sender, address(frames));
+        _assertSigners(IPortableAccountCore(sender), list);
+        (list[0], list[1]) = (list[1], list[0]);
+        assertNotEq(sender, factory.getAddressForSigners(list));
+    }
+
+    function test_genericBootRejectsTwoAdaptersForOneNativeClaim() public {
+        IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](2);
+        list[0] = _signer(ecdsaVerifier, aliceBytes);
+        list[1] = _signer(new EcdsaVerifier(), aliceBytes);
+        address sender = factory.getAddressForSigners(list);
+        _proveEcdsa(aliceKey, 0, _begin(sender));
+        _deployForSigners(sender, list);
+        model.thenFrame(SENDER, sender, 0, abi.encodeCall(IPortableAccountCore.migrate, (address(frames), "")));
+        bytes memory err =
+            abi.encodeWithSelector(IPortableAccountCore.DuplicateFrameClaim.selector, SECP256K1_VERIFIER, aliceWord);
+        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, err);
+        assertFalse(model.senderApproved());
     }
 
     /// PROOF -> DEFAULT deployment -> VERIFY -> SENDER migrate, followed by a rotation and a second migration.
@@ -73,6 +134,7 @@ contract FrameBootloaderTest is FrameSetup {
         LeanAccountWith4337 account = LeanAccountWith4337(payable(sender));
         _assertSigners(account, initial);
         _install(sender, address(frames));
+        assertEq(account.updateNonce(), 1);
         _assertSigners(account, initial);
 
         // Remove ECDSA through the Frames-only implementation. The address remains tied to the initial keys.
@@ -86,6 +148,7 @@ contract FrameBootloaderTest is FrameSetup {
         // Only the current authority is needed to move again and submit an operation through the EntryPoint.
         _proveLeanSphincs(key, 0, _begin(sender));
         _install(sender, address(frameCode));
+        assertEq(account.updateNonce(), 3);
         _assertSigners(account, current);
         PackedUserOperation memory op = _pay(account, 1 ether);
         op.signature = _pack(key.sign(entryPoint.getUserOpHash(op), 0));
@@ -120,7 +183,7 @@ contract FrameBootloaderTest is FrameSetup {
         model.thenFrame(SENDER, sender, 0, data);
         _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
         assertFalse(_senderFrame(sender, 0, data));
-        assertEq(account.implementation(), address(factory));
+        assertEq(account.implementation(), address(bootloader));
         _assertSigners(account, signers);
 
         _proveHybrid(sender, key);
@@ -142,9 +205,9 @@ contract FrameBootloaderTest is FrameSetup {
         _verify(payer, APPROVE_EXECUTION_AND_PAYMENT);
         assertEq(model.payer(), payer);
         vm.prank(FRAME_ENTRY_POINT);
-        assertEq(factory.createAccountFrames(alice, key.pkSeed, key.pkRoot), sender);
+        assertEq(framesFactory.createAccount(alice, key.pkSeed, key.pkRoot), sender);
         LeanAccount account = LeanAccount(payable(sender));
-        assertEq(account.implementation(), address(factory));
+        assertEq(account.implementation(), address(bootloader));
         _assertSigners(account, _hybridSigners(alice, key));
         assertFalse(_senderFrame(sender, 0, abi.encodeCall(IPortableAccountCore.migrate, (address(frames), ""))));
 
@@ -178,7 +241,7 @@ contract FrameBootloaderTest is FrameSetup {
         LeanSphincsSigner.Key memory key = _key("fresh");
         address sender = _deployBoot(key);
         bytes memory data = abi.encodeCall(IPortableAccountCore.migrate, (address(frames), ""));
-        bytes4 err = AccountBootloader.InvalidBootFrame.selector;
+        bytes4 err = BootFrames.InvalidBootFrame.selector;
 
         _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, err);
         _verifyReverts(sender, APPROVE_EXECUTION, err);

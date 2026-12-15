@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The life of a default account on a live chain, by real user operations.
 
-    1. initCode creates the bootloader proxy and the signed operation migrates to LeanAccountWith4337
+    1. initCode calls Factory4337 to create the bootloader proxy and the signed operation migrates to LeanAccountWith4337
     2. a payment from the account, now that it exists; both signatures
     3. the account replaces its signer list with a single leanSphincs signer; both current signatures
     4. a payment with the leanSphincs signature alone
@@ -13,7 +13,7 @@ lib/lean-sphincs/evm/sphincs.py, upstream's reference signer (pure Python: a min
 
     RPC_URL        the chain
     PRIVATE_KEY    a funded key: it gives the account, and the key that sends handleOps when no bundler does, their ether
-    BOOTLOADER     the AccountBootloader
+    FACTORY_4337   the Factory4337 address
     IMPLEMENTATION the LeanAccountWith4337 migration target
     BUNDLER_URL    optional: an ERC-4337 bundler that serves the EntryPoint of the bootloader
     E2E_STATE      optional: the file of the account's keys (another file is another account)
@@ -37,7 +37,7 @@ import sphincs
 STATE = os.environ.get("E2E_STATE") or os.path.join(HERE, ".e2e.json")
 RPC = os.environ.get("RPC_URL") or sys.exit("RPC_URL is not set")
 FUNDER_KEY = os.environ.get("PRIVATE_KEY") or sys.exit("PRIVATE_KEY is not set")
-BOOTLOADER = os.environ.get("BOOTLOADER") or sys.exit("BOOTLOADER is not set")
+FACTORY_4337 = os.environ.get("FACTORY_4337") or sys.exit("FACTORY_4337 is not set")
 IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
 BUNDLER = os.environ.get("BUNDLER_URL")
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
@@ -69,10 +69,12 @@ def word(high, low):
 
 class Account:
     def __init__(self):
-        self.entry_point = call(BOOTLOADER, "entryPoint()(address)")
-        if BOOTLOADER.lower() == IMPLEMENTATION.lower() or call(IMPLEMENTATION, "entryPoint()(address)") != self.entry_point:
+        self.bootloader = call(FACTORY_4337, "bootloader()(address)")
+        self.entry_point = call(self.bootloader, "entryPoint()(address)")
+        if (self.bootloader.lower() == IMPLEMENTATION.lower()
+                or call(IMPLEMENTATION, "entryPoint()(address)") != self.entry_point):
             sys.exit("expected a separate migration target using the same EntryPoint as the bootloader")
-        self.lean_sphincs_verifier = call(BOOTLOADER, "leanSphincsVerifier()(address)")
+        self.lean_sphincs_verifier = call(FACTORY_4337, "leanSphincsVerifier()(address)")
         if os.path.exists(STATE):
             state = json.load(open(STATE))
         else:
@@ -89,7 +91,7 @@ class Account:
         print("the leanSphincs key (standard profile): about a minute...", flush=True)
         self.pk, self.sk = sphincs.keygen(bytes.fromhex(state["seed"][2:]), sphincs.STANDARD)
         self.keys = (self.owner, "0x" + self.pk[:18].hex(), "0x" + self.pk[18:].hex())
-        self.address = call(BOOTLOADER, "getAddress(address,bytes18,bytes18)(address)", *self.keys)
+        self.address = call(FACTORY_4337, "getAddress(address,bytes18,bytes18)(address)", *self.keys)
 
     def implementation(self):
         if cast("code", self.address, "--rpc-url", RPC) == "0x":
@@ -109,8 +111,8 @@ class Account:
                       verificationGasLimit=hex(verification_gas), preVerificationGas=hex(PRE_VERIFICATION_GAS),
                       maxFeePerGas=hex(max_fee), maxPriorityFeePerGas=hex(priority_fee))
         if factory_data != "0x":
-            fields.update(factory=BOOTLOADER, factoryData=factory_data)
-        init_code = "0x" if factory_data == "0x" else BOOTLOADER + factory_data[2:]
+            fields.update(factory=FACTORY_4337, factoryData=factory_data)
+        init_code = "0x" if factory_data == "0x" else FACTORY_4337 + factory_data[2:]
 
         def packed(signature):
             return "(%s,%d,%s,%s,%s,%d,%s,0x,%s)" % (self.address, nonce, init_code, call_data,
@@ -192,7 +194,7 @@ def main():
     print("EntryPoint %s, bundler: %s" % (account.entry_point, "yes" if BUNDLER else "no"))
 
     current = account.implementation()
-    if current not in (None, BOOTLOADER.lower(), IMPLEMENTATION.lower()):
+    if current not in (None, account.bootloader.lower(), IMPLEMENTATION.lower()):
         sys.exit("unexpected implementation %s" % current)
 
     balance = int(cast("balance", account.address, "--rpc-url", RPC))
@@ -203,7 +205,7 @@ def main():
     # A previous operation may have created the proxy but failed to install its target.
     if current != IMPLEMENTATION.lower():
         migrate = cast("calldata", "migrate(address,bytes)", IMPLEMENTATION, "0x")
-        send(account, "1. install LeanAccountWith4337 at the bootloader address", migrate, 499_999, 250_000, True)
+        send(account, "1. install LeanAccountWith4337 at the proxy address", migrate, 499_999, 250_000, True)
         assert account.implementation() == IMPLEMENTATION.lower()
         assert account.signer_count() == 2
 

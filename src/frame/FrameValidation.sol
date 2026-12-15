@@ -95,7 +95,7 @@ abstract contract FrameValidation is PortableAccountCore {
         require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
     }
 
-    function _requireCurrentClaims() internal returns (bytes32 sigHash) {
+    function _requireCurrentClaims() internal virtual returns (bytes32 sigHash) {
         sigHash = _sigHash();
         Signer[] storage list = _signers();
         require(list.length != 0, NoSigners());
