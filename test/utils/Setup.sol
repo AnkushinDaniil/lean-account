@@ -7,6 +7,7 @@ import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
+import {Deploy} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
@@ -56,6 +57,7 @@ abstract contract Setup is Test {
     uint256 aliceKey;
 
     function setUp() public virtual {
+        new Deploy().deployVerifiers();
         factory = new AccountBootloader();
         address canonical = address(factory.entryPoint());
         vm.setNonce(canonical, 1);

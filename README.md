@@ -40,8 +40,10 @@ initial signatures and authorizes only a migration. It has no general execution,
 The proxy constructor runs `initializeBootloader` once. A sponsor can pay for deployment without gaining
 authority over the account.
 
-The bootloader takes **no constructor arguments**. It deploys its own Frame helper, ECDSA adapter,
-leanSPHINCS EVM verifier and leanSPHINCS adapter. The initial list, in order, is fixed.
+The bootloader takes **no constructor arguments**. It creates its own Frame helper and uses two
+independently deployed signer adapters. [`CanonicalVerifiers.sol`](src/verifiers/CanonicalVerifiers.sol)
+pins their addresses and the underlying leanSPHINCS EVM verifier. The constructor checks all three
+runtime code hashes once. The caller supplies only the keys, in this fixed order.
 
 | Signer | Key bytes | Frames proof verifier |
 | --- | --- | --- |
@@ -59,9 +61,10 @@ bytes32 hash = keccak256(abi.encodePacked(
 address account = Create2.computeAddress(bytes32(0), hash, address(bootloader));
 ```
 
-**What must match across chains?** Deploy the same bootloader creation bytecode through the same deterministic
-deployer with the same salt. Its children then have the same addresses. Pin the build, including compiler
-settings, metadata and dependencies. A new bootloader release can produce a different address for the same keys.
+**What must match across chains?** Deploy the same verifier and bootloader creation bytecode through the same
+deterministic deployer with the same salt. Pin the build, including compiler settings, metadata and dependencies.
+Moving the verifiers out of the bootloader constructor changes the bootloader address and the predicted
+account addresses relative to the earlier build. Keep the original bootloader address for existing accounts.
 The chain ID, wallet choice, setup data, payer and transport are absent from the creation inputs.
 
 **What stays local?** Each chain has its own code, signers and nonces. Rotating keys on L1 leaves the original
@@ -290,10 +293,14 @@ After checking the chain and using a test key, run the deployment script for the
 forge script script/Deploy.s.sol --rpc-url "$RPC_URL" --broadcast --private-key "$KEY"
 ```
 
-[`Deploy.s.sol`](script/Deploy.s.sol) deploys or reuses the bootloader, a blank `LeanAccount` and, if code
-exists at the canonical EntryPoint address, `LeanAccountWith4337`. Both targets use the bootloader's helper.
-The script uses the shared [CREATE2 deployer](https://eips.ethereum.org/EIPS/eip-7997) with zero salt.
-Check the deployer and EntryPoint code on each network. The script does not authenticate those deployments.
+[`Deploy.s.sol`](script/Deploy.s.sol) first deploys or reuses `EcdsaVerifier`, `LeanSphincs` and
+`LeanSphincsVerifier` through the shared [CREATE2 deployer](https://eips.ethereum.org/EIPS/eip-7997) with zero
+salt. It checks all three addresses and code hashes, including on reruns. To deploy only these dependencies,
+add `--sig "deployVerifiers()"` to the command above.
+
+The full script then deploys or reuses the bootloader, a blank `LeanAccount` and, if code exists at the
+canonical EntryPoint address, `LeanAccountWith4337`. Both targets use the bootloader's helper. Check the
+deployer and EntryPoint code on each network. The script does not authenticate those deployments.
 
 [`DeployFrames.s.sol`](script/DeployFrames.s.sol) is an alternative for a Frames delegation target without
 deploying the bootloader. It deploys its own deterministic helper, so the resulting `LeanAccount` address

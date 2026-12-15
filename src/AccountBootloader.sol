@@ -6,14 +6,12 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
-import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {IPortableAccountCore} from "./IPortableAccountCore.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 import {FrameCode} from "./frame/FrameCode.sol";
 import {FrameValidation} from "./frame/FrameValidation.sol";
-import {EcdsaVerifier} from "./verifiers/EcdsaVerifier.sol";
-import {ILeanSphincs, LeanSphincsVerifier} from "./verifiers/LeanSphincsVerifier.sol";
+import {CanonicalVerifiers} from "./verifiers/CanonicalVerifiers.sol";
 
 /// @notice Factory when called directly, initial implementation when called through a fresh proxy.
 ///         The address commits to the two initial keys. Both authorize the choice of wallet code.
@@ -23,7 +21,8 @@ contract AccountBootloader is FrameValidation, IAccount {
     // EntryPoint v0.9 deploys its SenderCreator as its first CREATE. No chain state enters construction.
     address private constant SENDER_CREATOR =
         address(uint160(uint256(keccak256(abi.encodePacked(hex"d694", address(entryPoint), hex"01")))));
-    address private constant LEAN_SPHINCS_FRAME_VERIFIER = address(0x81a3);
+    IVerifier public constant ecdsaVerifier = CanonicalVerifiers.ECDSA;
+    IVerifier public constant leanSphincsVerifier = CanonicalVerifiers.LEAN_SPHINCS;
 
     uint256 private constant TXPARAM_FRAME_COUNT = 0x09;
     uint256 private constant FRAMEPARAM_RESOLVED_TARGET = 0x00;
@@ -33,9 +32,6 @@ contract AccountBootloader is FrameValidation, IAccount {
     uint256 private constant SENDER = 2;
     uint256 private constant APPROVE_EXECUTION = 2;
     uint256 private constant APPROVE_EXECUTION_AND_PAYMENT = 3;
-
-    IVerifier public immutable ecdsaVerifier;
-    IVerifier public immutable leanSphincsVerifier;
 
     event AccountCreated(address indexed account);
 
@@ -47,9 +43,7 @@ contract AccountBootloader is FrameValidation, IAccount {
     error InvalidBootFrame();
 
     constructor() FrameValidation(_deployHelper()) {
-        ecdsaVerifier = new EcdsaVerifier();
-        leanSphincsVerifier =
-            new LeanSphincsVerifier(ILeanSphincs(address(new LeanSphincs())), LEAN_SPHINCS_FRAME_VERIFIER);
+        CanonicalVerifiers.checkCode();
     }
 
     function _deployHelper() private returns (address helper) {
@@ -59,14 +53,14 @@ contract AccountBootloader is FrameValidation, IAccount {
         }
     }
 
-    function hybridSigners(address owner, bytes18 pkSeed, bytes18 pkRoot) public view returns (Signer[] memory list) {
+    function hybridSigners(address owner, bytes18 pkSeed, bytes18 pkRoot) public pure returns (Signer[] memory list) {
         list = new Signer[](2);
         list[0] = Signer(ecdsaVerifier, abi.encodePacked(owner));
         list[1] = Signer(leanSphincsVerifier, abi.encodePacked(pkSeed, pkRoot));
     }
 
     /// @notice Convenience for a subsequent signer rotation or EOA initialization.
-    function leanSphincsSigners(bytes18 pkSeed, bytes18 pkRoot) external view returns (Signer[] memory list) {
+    function leanSphincsSigners(bytes18 pkSeed, bytes18 pkRoot) external pure returns (Signer[] memory list) {
         list = new Signer[](1);
         list[0] = Signer(leanSphincsVerifier, abi.encodePacked(pkSeed, pkRoot));
     }

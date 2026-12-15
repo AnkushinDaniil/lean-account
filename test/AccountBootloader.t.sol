@@ -6,11 +6,13 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {Deploy} from "../script/Deploy.s.sol";
 import {AccountBootloader} from "../src/AccountBootloader.sol";
 import {IPortableAccountCore, IPortableImplementation, SIGNER_STORAGE} from "../src/IPortableAccountCore.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {FrameValidation} from "../src/frame/FrameValidation.sol";
+import {CanonicalVerifiers} from "../src/verifiers/CanonicalVerifiers.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
 
@@ -73,6 +75,10 @@ contract AccountBootloaderTest is Setup {
     function test_sameRecipeOnAnotherChainWithoutEntryPoint() public {
         uint256 before = vm.snapshotState();
         AccountBootloader first = new AccountBootloader{salt: 0}();
+        // Even different bootloader addresses share the same two independent deployments.
+        assertNotEq(address(first), address(factory));
+        assertEq(address(first.ecdsaVerifier()), address(ecdsaVerifier));
+        assertEq(address(first.leanSphincsVerifier()), address(leanSphincsVerifier));
         address predicted = first.getAddress(alice, SEED, ROOT);
         address ecdsa = address(first.ecdsaVerifier());
         address pq = address(first.leanSphincsVerifier());
@@ -93,6 +99,32 @@ contract AccountBootloaderTest is Setup {
         assertEq(second.getAddress(alice, SEED, ROOT), predicted);
         vm.prank(address(0xaa));
         assertEq(second.createAccountFrames(alice, SEED, ROOT), predicted);
+    }
+
+    function test_bootloaderRequiresExactVerifierCode() public {
+        address[3] memory dependencies = [address(ecdsaVerifier), address(leanSphincsVerifier), address(leanSphincs)];
+        for (uint256 i; i < dependencies.length; ++i) {
+            address dependency = dependencies[i];
+            bytes memory expected = dependency.code;
+            bytes memory err = abi.encodeWithSelector(CanonicalVerifiers.UnexpectedVerifierCode.selector, dependency);
+            vm.etch(dependency, "");
+            vm.expectRevert(err);
+            new AccountBootloader();
+            vm.etch(dependency, hex"00");
+            vm.expectRevert(err);
+            new AccountBootloader();
+            vm.etch(dependency, expected);
+        }
+    }
+
+    function test_deploymentRechecksExistingVerifierCode() public {
+        Deploy script = new Deploy();
+        script.deployVerifiers();
+        vm.etch(address(leanSphincs), hex"00");
+        vm.expectRevert(
+            abi.encodeWithSelector(CanonicalVerifiers.UnexpectedVerifierCode.selector, address(leanSphincs))
+        );
+        script.deployVerifiers();
     }
 
     function test_constructionGuardsAndCanonicalSigners() public {
