@@ -9,6 +9,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
+import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
 import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
 import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
@@ -40,6 +41,7 @@ abstract contract Setup is Test {
     ILeanSphincs leanSphincs;
     /// yul/LeanSphincsProof.yul: leanSphincs as the verifier of a PROOF frame.
     address leanSphincsProof;
+    address internal frameHelper;
     IVerifier leanSphincsVerifier;
     IVerifier ecdsaVerifier;
     LeanAccount implementation;
@@ -58,9 +60,10 @@ abstract contract Setup is Test {
         entryPoint = new EntryPoint();
         leanSphincs = ILeanSphincs(address(new LeanSphincs()));
         leanSphincsProof = _deploy(FrameCode.LEAN_SPHINCS_PROOF);
-        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs);
+        frameHelper = _deploy(FrameCode.FRAME_HELPER);
+        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs, leanSphincsProof);
         ecdsaVerifier = new EcdsaVerifier();
-        implementation = new LeanAccount(entryPoint);
+        implementation = new LeanAccount(entryPoint, frameHelper);
         factory = new LeanAccountFactory(implementation, ecdsaVerifier, leanSphincsVerifier);
         counter = new Counter();
         (alice, aliceKey) = makeAddrAndKey("alice");
@@ -117,12 +120,12 @@ abstract contract Setup is Test {
     function _hybridSigners(address owner, LeanSphincsSigner.Key memory key)
         internal
         view
-        returns (LeanAccount.Signer[] memory)
+        returns (LeanFrameOnlyAccount.Signer[] memory)
     {
         return factory.hybridSigners(owner, key.pkSeed, key.pkRoot);
     }
 
-    function _create(LeanAccount.Signer[] memory signers) internal returns (LeanAccount account) {
+    function _create(LeanFrameOnlyAccount.Signer[] memory signers) internal returns (LeanAccount account) {
         account = factory.createAccount(signers);
         vm.deal(address(account), 10 ether);
     }
@@ -132,16 +135,16 @@ abstract contract Setup is Test {
         return _create(_hybridSigners(alice, key));
     }
 
-    function _initCode(LeanAccount.Signer[] memory signers) internal view returns (bytes memory) {
+    function _initCode(LeanFrameOnlyAccount.Signer[] memory signers) internal view returns (bytes memory) {
         return abi.encodePacked(address(factory), abi.encodeCall(factory.createAccount, (signers)));
     }
 
-    function _signer(IVerifier verifier, bytes memory key) internal pure returns (LeanAccount.Signer memory) {
-        return LeanAccount.Signer({verifier: verifier, key: key});
+    function _signer(IVerifier verifier, bytes memory key) internal pure returns (LeanFrameOnlyAccount.Signer memory) {
+        return LeanFrameOnlyAccount.Signer({verifier: verifier, key: key});
     }
 
-    function _assertSigners(LeanAccount account, LeanAccount.Signer[] memory expected) internal view {
-        LeanAccount.Signer[] memory signers = account.signers();
+    function _assertSigners(LeanFrameOnlyAccount account, LeanFrameOnlyAccount.Signer[] memory expected) internal view {
+        LeanFrameOnlyAccount.Signer[] memory signers = account.signers();
         assertEq(signers.length, expected.length, "the number of signers");
         for (uint256 i = 0; i < expected.length; i++) {
             assertEq(address(signers[i].verifier), address(expected[i].verifier), "a verifier");

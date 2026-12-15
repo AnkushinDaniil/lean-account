@@ -5,6 +5,7 @@ import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.s
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {LeanAccount} from "./LeanAccount.sol";
+import {LeanFrameOnlyAccount} from "./frame/LeanFrameOnlyAccount.sol";
 
 /// @title LeanAccountFactory
 /// @notice Makes the LeanAccount of a list of signers: a proxy (ERC-1967) to `implementation`, at an address
@@ -35,49 +36,50 @@ contract LeanAccountFactory {
     function hybridSigners(address owner, bytes18 pkSeed, bytes18 pkRoot)
         external
         view
-        returns (LeanAccount.Signer[] memory signers)
+        returns (LeanFrameOnlyAccount.Signer[] memory signers)
     {
-        signers = new LeanAccount.Signer[](2);
-        signers[0] = LeanAccount.Signer({verifier: ecdsaVerifier, key: abi.encodePacked(owner)});
-        signers[1] = LeanAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
+        signers = new LeanFrameOnlyAccount.Signer[](2);
+        signers[0] = LeanFrameOnlyAccount.Signer({verifier: ecdsaVerifier, key: abi.encodePacked(owner)});
+        signers[1] = LeanFrameOnlyAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
     }
 
     /// @notice The signers of an account without ECDSA: the leanSphincs key `pkSeed || pkRoot` alone.
     function leanSphincsSigners(bytes18 pkSeed, bytes18 pkRoot)
         external
         view
-        returns (LeanAccount.Signer[] memory signers)
+        returns (LeanFrameOnlyAccount.Signer[] memory signers)
     {
-        signers = new LeanAccount.Signer[](1);
-        signers[0] = LeanAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
+        signers = new LeanFrameOnlyAccount.Signer[](1);
+        signers[0] = LeanFrameOnlyAccount.Signer({verifier: leanSphincsVerifier, key: abi.encodePacked(pkSeed, pkRoot)});
     }
 
     /// @notice The account of `signers`, made if it is not yet. Anyone may call it: the address fixes the
     ///         signers, in their order.
     /// @dev    Returns the account when it exists, so the same `initCode` works before and after deployment. Its
     ///         signers and its code may have changed since.
-    function createAccount(LeanAccount.Signer[] calldata signers) external returns (LeanAccount account) {
-        address predicted = _predict(signers);
+    function createAccount(LeanFrameOnlyAccount.Signer[] calldata signers) external returns (LeanAccount account) {
+        bytes memory initialization = _init(signers);
+        address predicted = _predict(initialization);
         if (predicted.code.length != 0) return LeanAccount(payable(predicted));
         // the proxy gives itself its signers as it is made
-        account = LeanAccount(payable(address(new ERC1967Proxy{salt: 0}(address(implementation), _init(signers)))));
+        account = LeanAccount(payable(address(new ERC1967Proxy{salt: 0}(address(implementation), initialization))));
         emit AccountCreated(address(account));
     }
 
     /// @notice The address of the account of `signers`, made or not. Reverts on a list no account can have
-    ///         (LeanAccount.checkSigners).
-    function getAddress(LeanAccount.Signer[] calldata signers) external view returns (address) {
+    ///         (LeanFrameOnlyAccount.checkSigners).
+    function getAddress(LeanFrameOnlyAccount.Signer[] calldata signers) external view returns (address) {
         implementation.checkSigners(signers);
-        return _predict(signers);
+        return _predict(_init(signers));
     }
 
-    function _init(LeanAccount.Signer[] calldata signers) private pure returns (bytes memory) {
-        return abi.encodeCall(LeanAccount.initialize, (signers));
+    function _init(LeanFrameOnlyAccount.Signer[] calldata signers) private pure returns (bytes memory) {
+        return abi.encodeCall(LeanAccount.initialize4337, (signers));
     }
 
-    function _predict(LeanAccount.Signer[] calldata signers) private view returns (address) {
+    function _predict(bytes memory initialization) private view returns (address) {
         bytes memory creationCode =
-            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), _init(signers)));
+            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(implementation), initialization));
         return Create2.computeAddress(0, keccak256(creationCode));
     }
 }

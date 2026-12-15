@@ -2,10 +2,11 @@
 pragma solidity ^0.8.28;
 
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
-import {LeanFrameAccount} from "../../src/frame/LeanFrameAccount.sol";
+import {LeanAccount} from "../../src/LeanAccount.sol";
+import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
 
 /// @notice A model of one frame transaction: as much of EIP-8141 and EIP-7851 (ethereum/EIPs master 7dbd3287) as
-///         a LeanFrameAccount sees. It runs the PROOF frames as the protocol does (the verifier is called on
+///         a LeanFrameOnlyAccount sees. It runs the PROOF frames as the protocol does (the verifier is called on
 ///         `key || msg || proof`, and the claim holds if the call succeeds), answers HASCLAIM, and applies the
 ///         rules of APPROVE. No client has that text yet: this is what stands for one in the tests.
 /// @dev    It is not the protocol. The signature hash is a value the test gives, not the hash of an encoded
@@ -59,18 +60,17 @@ contract FrameModel {
     }
 
     /// SETSELFDELEGATE of EIP-7851, by the account (the caller): records the delegation the account will have when
-    /// the frame ends, with ECDSA disabled, and pushes 1; a zero address changes nothing, and pushes 0. (The
+    /// the frame ends, with ECDSA disabled. The instruction ends the call. (The
     /// protocol also halts in a static context and in an account that is not a delegated EOA: not modelled.)
     mapping(address => address) public pendingDelegate;
 
-    function setSelfDelegate(address delegate) external returns (bool) {
+    function setSelfDelegate(address delegate) external {
         require(inTransaction, Invalid("SETSELFDELEGATE outside a transaction of the model"));
-        if (delegate == address(0) || refuseDelegation) return false;
+        require(delegate != address(0) && !refuseDelegation, LeanFrameOnlyAccount.FrameInstructionFailed());
         pendingDelegate[msg.sender] = delegate;
-        return true;
     }
 
-    /// For the tests: SETSELFDELEGATE pushes 0 whatever the address.
+    /// For the tests: SETSELFDELEGATE halts whatever the address.
     bool public refuseDelegation;
 
     function setRefuseDelegation(bool refuse) external {
@@ -94,13 +94,13 @@ contract FrameModel {
     }
 }
 
-/// @notice LeanFrameAccount with its instructions of EIP-8141 and EIP-7851 answered by a FrameModel. Everything
+/// @notice LeanAccount with its instructions of EIP-8141 and EIP-7851 answered by a FrameModel. Everything
 ///         else is the contract's own code.
-contract LeanFrameAccountHarness is LeanFrameAccount {
+contract LeanAccountHarness is LeanAccount {
     FrameModel immutable MODEL;
 
-    constructor(IEntryPoint entryPoint_, FrameVerifiers memory verifiers, FrameModel model)
-        LeanFrameAccount(entryPoint_, verifiers)
+    constructor(IEntryPoint entryPoint_, address frameHelper_, FrameModel model)
+        LeanAccount(entryPoint_, frameHelper_)
     {
         MODEL = model;
     }
@@ -121,8 +121,8 @@ contract LeanFrameAccountHarness is LeanFrameAccount {
         MODEL.approve(scope);
     }
 
-    function _setSelfDelegate(address delegate) internal override returns (bool) {
-        return MODEL.setSelfDelegate(delegate);
+    function _setSelfDelegate(address delegate) internal override {
+        MODEL.setSelfDelegate(delegate);
     }
 }
 

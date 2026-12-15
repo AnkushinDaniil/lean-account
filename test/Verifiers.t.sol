@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IVerifier} from "../src/IVerifier.sol";
-import {LeanAccount} from "../src/LeanAccount.sol";
+import {LeanFrameOnlyAccount} from "../src/frame/LeanFrameOnlyAccount.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
@@ -129,7 +128,7 @@ contract VerifiersTest is Setup {
     function test_leanSphincs_needsItsVerifier() public {
         assertEq(address(LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs()), address(leanSphincs));
         vm.expectRevert(LeanSphincsVerifier.NoLeanSphincs.selector);
-        new LeanSphincsVerifier(ILeanSphincs(makeAddr("nothing")));
+        new LeanSphincsVerifier(ILeanSphincs(makeAddr("nothing")), leanSphincsProof);
     }
 
     // ------------------------------------------------------------------ the code
@@ -223,7 +222,7 @@ contract VerifiersTest is Setup {
 
     /// The factory has no storage: making an account reads and writes none of it.
     function test_theFactoryReadsAndWritesNoStorage() public {
-        LeanAccount.Signer[] memory signers = _hybridSigners(alice, _key("alice"));
+        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, _key("alice"));
         vm.record();
         factory.createAccount(signers);
         factory.createAccount(signers);
