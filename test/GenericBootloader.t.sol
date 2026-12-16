@@ -38,12 +38,14 @@ contract GenericBootloaderTest is Setup {
         framesFactory.createAccountForSigners(list);
 
         bytes memory init = abi.encodePacked(address(factory), abi.encodeCall(factory.createAccountForSigners, (list)));
-        PackedUserOperation memory op = _op(predicted, init, _portable());
+        PackedUserOperation memory op = _op(predicted, init, "");
         op.accountGasLimits = bytes32((uint256(499_999) << 128) | 250_000);
         op.preVerificationGas = 450_000;
         vm.deal(predicted, 1 ether);
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        assertEq(abi.encode(op).length, 6752);
+        bytes memory update = abi.encodePacked(address(implementation));
+        bytes32 digest = bootloader.validationUpdateHash(predicted, 0, list, entryPoint.getUserOpHash(op), update);
+        op.signature = _updateSignature(update, _hybrid(aliceKey, key, digest));
+        assertEq(abi.encode(op).length, 6656);
         assertLe(abi.encode(op).length, 8192);
         _handle(op);
         assertEq(Bootloader(payable(predicted)).implementation(), address(implementation));
@@ -62,11 +64,13 @@ contract GenericBootloaderTest is Setup {
         IPortableAccountCore.Signer[] memory list = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
         address predicted = factory.getAddressForSigners(list);
         bytes memory init = abi.encodePacked(address(factory), abi.encodeCall(factory.createAccountForSigners, (list)));
-        PackedUserOperation memory op = _op(predicted, init, _portable());
+        PackedUserOperation memory op = _op(predicted, init, "");
         op.accountGasLimits = bytes32((uint256(499_999) << 128) | 250_000);
         op.preVerificationGas = 450_000;
         vm.deal(predicted, 1 ether);
-        op.signature = _pack(key.sign(entryPoint.getUserOpHash(op), 0));
+        bytes memory update = abi.encodePacked(address(implementation));
+        bytes32 digest = bootloader.validationUpdateHash(predicted, 0, list, entryPoint.getUserOpHash(op), update);
+        op.signature = _updateSignature(update, _pack(key.sign(digest, 0)));
         assertLe(abi.encode(op).length, 8192);
         _handle(op);
         assertEq(Bootloader(payable(predicted)).implementation(), address(implementation));

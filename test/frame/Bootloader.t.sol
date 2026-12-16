@@ -35,6 +35,7 @@ contract FrameBootloaderTest is FrameSetup {
 
     uint256 constant VERIFY = 1;
     uint256 constant SENDER = 2;
+    uint256 constant ATOMIC_BATCH_FLAG = 4;
     LeanAccount frames;
 
     function setUp() public override {
@@ -75,6 +76,88 @@ contract FrameBootloaderTest is FrameSetup {
         vm.prank(FRAME_ENTRY_POINT);
         assertEq(framesFactory.createAccountForSigners(list), sender);
         _assertSigners(IPortableAccountCore(sender), list);
+    }
+
+    // The guard is read-only. Its failure skips the remaining frame of its atomic batch.
+    function _guardedCall(address sender, bytes memory update, bytes memory application) private {
+        bytes memory guard = abi.encodeCall(bootloader.requireUpdateSuccess, ());
+        model.thenFrame(SENDER, sender, 0, update);
+        model.thenFrame(SENDER, address(bootloader), 0, guard, ATOMIC_BATCH_FLAG);
+        model.thenFrame(SENDER, address(counter), 0, application);
+        _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
+        bool updated = _senderFrame(sender, 0, update);
+        model.beginGuard(updated);
+        bool passed = _senderFrame(address(bootloader), 0, guard);
+        assertEq(passed, updated);
+        if (passed) {
+            // Empty calldata reverts at Counter. The other test call increments it.
+            assertEq(_senderFrame(address(counter), 0, application), application.length != 0);
+        }
+    }
+
+    function test_failedBootSkipsApplicationAndSuccessfulRetryRunsIt() public {
+        LeanSphincsSigner.Key memory key = _key("guard");
+        address sender = _deployBoot(key);
+        bytes memory app = abi.encodeCall(counter.increment, ());
+        _guardedCall(sender, abi.encodeCall(IPortableAccountCore.migrate, (address(counter), "")), app);
+        assertEq(counter.count(), 0);
+        assertEq(LeanAccount(payable(sender)).implementation(), address(bootloader));
+        assertEq(LeanAccount(payable(sender)).updateNonce(), 0);
+
+        _proveHybrid(sender, key);
+        _guardedCall(sender, abi.encodeCall(IPortableAccountCore.migrate, (address(frames), "")), app);
+        assertEq(counter.count(), 1);
+        assertEq(LeanAccount(payable(sender)).implementation(), address(frames));
+    }
+
+    function test_applicationFailurePreservesBootThenRotationAndMigration() public {
+        LeanSphincsSigner.Key memory key = _key("guard");
+        address sender = _deployBoot(key);
+        LeanAccount account = LeanAccount(payable(sender));
+        _guardedCall(sender, abi.encodeCall(account.migrate, (address(frames), "")), "");
+        assertEq(account.implementation(), address(frames));
+        assertEq(account.updateNonce(), 1);
+
+        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        _proveHybrid(sender, key);
+        _guardedCall(sender, abi.encodeCall(account.setSignersAndMigrate, (next, address(frameCode), "")), "");
+        assertEq(account.implementation(), address(frameCode));
+        assertEq(account.updateNonce(), 3);
+        _assertSigners(account, next);
+    }
+
+    function _rejectWithApplication(address sender, uint256 snapshot) private {
+        model.thenFrame(SENDER, recipient, 0, "");
+        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, BootFrames.InvalidBootFrame.selector);
+        assertTrue(vm.revertToState(snapshot));
+    }
+
+    function test_bootRejectsMalformedApplicationBatch() public {
+        address sender = _deployBoot(_key("malformed"));
+        bytes memory migrate = abi.encodeCall(IPortableAccountCore.migrate, (address(frames), ""));
+        bytes memory guard = abi.encodeCall(bootloader.requireUpdateSuccess, ());
+        uint256 before = vm.snapshotState();
+        model.thenFrame(SENDER, sender, 0, migrate, ATOMIC_BATCH_FLAG);
+        model.thenFrame(SENDER, address(bootloader), 0, guard, ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, before);
+
+        model.thenFrame(SENDER, sender, 0, migrate);
+        uint256 afterUpdate = vm.snapshotState();
+        model.thenFrame(SENDER, address(bootloader), 0, guard);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(SENDER, sender, 0, guard, ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(SENDER, address(bootloader), 1, guard, ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(SENDER, address(bootloader), 0, hex"deadbeef", ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(SENDER, address(bootloader), 0, bytes.concat(guard, hex"00"), ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(0, address(bootloader), 0, guard, ATOMIC_BATCH_FLAG);
+        _rejectWithApplication(sender, afterUpdate);
+        model.thenFrame(SENDER, address(bootloader), 0, guard, ATOMIC_BATCH_FLAG);
+        model.thenFrame(0, recipient, 0, "");
+        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, BootFrames.InvalidBootFrame.selector);
     }
 
     function test_genericBootRequiresEveryClaimAndPreservesSignerOrder() public {

@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {Validation4337, IExecution4337} from "./Validation4337.sol";
 import {IVerifier} from "./IVerifier.sol";
 import {LeanAccount} from "./LeanAccount.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
-contract LeanAccountWith4337 is LeanAccount, BaseAccount {
+contract LeanAccountWith4337 is LeanAccount, BaseAccount, Validation4337, IExecution4337 {
     bytes3 private constant ECDSA_DISABLED_PREFIX = 0xef0101;
 
-    bytes32 private constant DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant SIGNER_TYPEHASH = keccak256("Signer(address verifier,bytes key)");
     bytes32 private constant SET_SIGNERS_TYPEHASH =
         keccak256("SetSigners(Signer[] signers)Signer(address verifier,bytes key)");
@@ -105,7 +104,12 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
         _migrate(target, initData);
     }
 
-    function _setSigners4337(Signer[] memory signers_, bytes[] calldata proofs) private {
+    function _rotate4337(bytes calldata rotation) internal override {
+        (Signer[] memory next, bytes[] memory proofs) = abi.decode(rotation, (Signer[], bytes[]));
+        _setSigners4337(next, proofs);
+    }
+
+    function _setSigners4337(Signer[] memory signers_, bytes[] memory proofs) private {
         _checkSigners(signers_);
         bytes32 digest = setSignersHash(signers_);
         SignerProofs storage signerProofs = _signerProofs();
@@ -123,12 +127,6 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
         return _typedDataHash(address(this), keccak256(abi.encode(SET_SIGNERS_TYPEHASH, _hashSigners(signers_))));
     }
 
-    function _typedDataHash(address account, bytes32 message) private view returns (bytes32) {
-        bytes32 domain =
-            keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("LeanAccount"), keccak256("1"), block.chainid, account));
-        return MessageHashUtils.toTypedDataHash(domain, message);
-    }
-
     function _hashSigners(Signer[] memory signers_) private pure returns (bytes32) {
         bytes32[] memory hashes = new bytes32[](signers_.length);
         for (uint256 i = 0; i < hashes.length; ++i) {
@@ -137,7 +135,7 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
         return keccak256(abi.encodePacked(hashes));
     }
 
-    function _requireSignerProofs(Signer[] memory signers_, bytes[] calldata proofs, bytes32 digest) private view {
+    function _requireSignerProofs(Signer[] memory signers_, bytes[] memory proofs, bytes32 digest) private view {
         require(proofs.length == signers_.length, InvalidProof());
         for (uint256 i = 0; i < signers_.length; ++i) {
             require(SignerValidation.verify(signers_[i], digest, proofs[i]), InvalidProof());
@@ -160,16 +158,20 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount {
         require(verifier.isKey(key), InvalidKey(verifier, key));
     }
 
-    function _authorizeMigration() internal override {
+    function _authorizeMigration() internal override(LeanAccount, PortableAccountCore) {
         if (msg.sender != address(ENTRY_POINT)) super._authorizeMigration();
+    }
+
+    function supportsExecution4337(address caller, bytes4 selector) external view returns (bool) {
+        return caller == address(ENTRY_POINT)
+            && (selector == BaseAccount.execute.selector || selector == BaseAccount.executeBatch.selector);
     }
 
     function _validateSignature(PackedUserOperation calldata userOp, bytes32 userOpHash)
         internal
-        view
         override
         returns (uint256)
     {
-        return SignerValidation.validate(_signers(), userOp.signature, userOpHash);
+        return _validate4337(userOp, userOpHash);
     }
 }

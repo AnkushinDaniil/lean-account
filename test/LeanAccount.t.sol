@@ -709,9 +709,8 @@ contract LeanAccountTest is Setup {
         assertEq(address(account).balance, 9.75 ether);
     }
 
-    /// Validation reads the account's signers and writes nothing; the verifiers and the implementation have no
-    /// storage of their own to read.
-    function test_validationReadsTheSignersAndWritesNothing() public {
+    /// Plain signature validation with no update or application only reads the signer list.
+    function test_plainValidationReadsTheSignersAndWritesNothing() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _aliceAccount(key);
         bytes32 userOpHash = keccak256("an operation");

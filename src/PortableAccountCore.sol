@@ -74,7 +74,13 @@ abstract contract PortableAccountCore is IPortableAccountCore {
     function _migrate(address target, bytes calldata initData) internal {
         bool delegated = _isDelegated();
         require(delegated || ERC1967Utils.getImplementation() == IMPLEMENTATION, NotPortableAccount());
-        require(target.code.length != 0 && target.code[0] != 0xef, InvalidImplementation(target));
+        // Reject delegation designators without loading the entire destination runtime into memory.
+        uint256 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 1)
+            prefix := byte(0, mload(0))
+        }
+        require(target.code.length != 0 && prefix != 0xef, InvalidImplementation(target));
 
         Signer[] memory current = _signers();
         require(current.length != 0, NoSigners());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {PortableAccountCore} from "../../src/PortableAccountCore.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
@@ -29,10 +30,13 @@ contract FrameModel {
         uint256 mode;
         address target;
         uint256 value;
-        bytes32 firstWord;
+        bytes data;
+        uint256 flags;
     }
 
     uint256 verifyIndex;
+    uint256 currentIndex;
+    uint256 previousStatus;
     FollowingFrame[] following;
 
     /// The transaction is invalid.
@@ -66,9 +70,17 @@ contract FrameModel {
 
     /// Append a frame visible to the bootloader during the upcoming VERIFY.
     function thenFrame(uint256 mode, address target, uint256 value, bytes calldata data) external {
-        // FRAMEDATALOAD at offset zero returns the first word only, right-padded with zeroes.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        following.push(FollowingFrame(mode, target, value, bytes32(data)));
+        following.push(FollowingFrame(mode, target, value, data, 0));
+    }
+
+    function thenFrame(uint256 mode, address target, uint256 value, bytes calldata data, uint256 flags) external {
+        following.push(FollowingFrame(mode, target, value, data, flags));
+    }
+
+    /// Begin the guard in a transaction ending with update, guard and application.
+    function beginGuard(bool updated) external {
+        currentIndex = verifyIndex + following.length - 1;
+        previousStatus = updated ? 1 : 0;
     }
 
     /// Decode the same helper inputs the account sends to FrameHelper.yul.
@@ -78,7 +90,7 @@ contract FrameModel {
         if (op == 1) {
             if (param == 0x08) return sigHash;
             if (param == 0x09) return bytes32(verifyIndex + 1 + following.length);
-            if (param == 0x0a) return bytes32(verifyIndex);
+            if (param == 0x0a) return bytes32(currentIndex);
         }
         if (op == 3) {
             (address verifier, bytes32 key, bytes32 message) = abi.decode(input[1:], (address, bytes32, bytes32));
@@ -90,14 +102,20 @@ contract FrameModel {
         if (op == 2) {
             if (param == 0) return bytes32(uint256(uint160(frame.target)));
             if (param == 2) return bytes32(frame.mode);
+            if (param == 3) return bytes32(frame.flags);
+            if (param == 4) return bytes32(frame.data.length);
+            if (param == 5 && index + 1 == currentIndex) return bytes32(previousStatus);
             if (param == 8) return bytes32(frame.value);
         }
-        if (op == 6 && param == 0) return frame.firstWord;
+        // FRAMEDATALOAD at offset zero returns the first word only, right-padded with zeroes.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        if (op == 6 && param == 0) return bytes32(frame.data);
         revert Invalid("unknown Frame instruction");
     }
 
     /// The flags of the VERIFY frame about to run.
     function verifyFrame(uint256 flags) external {
+        currentIndex = verifyIndex;
         allowedScope = flags & 3;
     }
 
@@ -183,7 +201,7 @@ contract LeanAccountWith4337Harness is LeanAccountWith4337 {
         MODEL.approve(scope);
     }
 
-    function _setSelfDelegate(address delegate) internal override {
+    function _setSelfDelegate(address delegate) internal override(FrameValidation, PortableAccountCore) {
         MODEL.setSelfDelegate(delegate);
     }
 }

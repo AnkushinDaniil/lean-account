@@ -23,7 +23,7 @@ library SignerValidation {
     }
 
     /// @dev Accept only the ABI-encoded ERC-7913 magic value. A revert or malformed response fails validation.
-    function verify(IPortableAccountCore.Signer memory signer, bytes32 hash, bytes calldata proof)
+    function verify(IPortableAccountCore.Signer memory signer, bytes32 hash, bytes memory proof)
         internal
         view
         returns (bool)

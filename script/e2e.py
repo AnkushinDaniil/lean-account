@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The life of a default account on a live chain, by real user operations.
 
-    1. initCode calls Factory4337 to create the bootloader proxy and the signed operation migrates to LeanAccountWith4337
+    1. initCode calls Factory4337 to create the proxy and validation installs LeanAccountWith4337
     2. a payment from the account, now that it exists; both signatures
-    3. the account replaces its signer list with a single leanSphincs signer; both current signatures
+    3. both current signers authorize rotation to leanSphincs alone during validation
     4. a payment with the leanSphincs signature alone
 
 Each user operation is sent to a bundler when BUNDLER_URL is set, and otherwise (or when the bundler refuses it) by
@@ -101,10 +101,11 @@ class Account:
     def signer_count(self):
         return len(json.loads(call(self.address, "signers()((address,bytes)[])", "--json"))[0])
 
-    def operation(self, call_data, verification_gas, call_gas, max_fee, priority_fee, both):
+    def operation(self, call_data, verification_gas, call_gas, max_fee, priority_fee, both, update=b""):
         """A signed user operation at the account's next nonce, as the tuple `cast` takes and as a bundler takes it."""
         factory_data = "0x"
-        if self.implementation() is None:
+        current = self.implementation()
+        if current is None:
             factory_data = cast("calldata", "createAccount(address,bytes18,bytes18)", *self.keys)
         nonce = int(call(self.entry_point, "getNonce(address,uint192)(uint256)", self.address, "0").split()[0])
         fields = dict(sender=self.address, nonce=hex(nonce), callData=call_data, callGasLimit=hex(call_gas),
@@ -120,30 +121,43 @@ class Account:
                                                      word(priority_fee, max_fee), signature)
 
         user_op_hash = call(self.entry_point, "getUserOpHash(%s)(bytes32)" % OP, packed("0x"))
+        digest, prefix = user_op_hash, b""
+        if update:
+            # Both updates start with the hybrid policy. The first can be signed before deployment.
+            signers = call(FACTORY_4337, "hybridSigners(address,bytes18,bytes18)((address,bytes)[])", *self.keys)
+            epoch = "0" if current is None else call(self.address, "updateNonce()(uint256)").split()[0]
+            digest = call(current or self.bootloader,
+                          "validationUpdateHash(address,uint256,(address,bytes)[],bytes32,bytes)(bytes32)",
+                          self.address, epoch, signers, user_op_hash, "0x" + update.hex())
+            prefix = b"BL01" + len(update).to_bytes(4, "big") + update
         signatures = []
         if both:
             # r || s || v, of the hash itself
-            signatures.append(bytes.fromhex(cast("wallet", "sign", "--no-hash", user_op_hash,
+            signatures.append(bytes.fromhex(cast("wallet", "sign", "--no-hash", digest,
                                                  "--private-key", self.owner_key)[2:]))
         # leanSphincs signs the 36 bytes hash || 0x00000000
-        signature = sphincs.sign(self.sk, bytes.fromhex(user_op_hash[2:]) + bytes(4))
-        assert sphincs.verify(self.pk, bytes.fromhex(user_op_hash[2:]) + bytes(4), signature)
+        message = bytes.fromhex(digest[2:]) + bytes(4)
+        signature = sphincs.sign(self.sk, message)
+        assert sphincs.verify(self.pk, message, signature)
         signatures.append(signature)
         # each signature after its length on 2 bytes
-        blob = "0x" + b"".join(len(s).to_bytes(2, "big") + s for s in signatures).hex()
+        blob = "0x" + (prefix + b"".join(len(s).to_bytes(2, "big") + s for s in signatures)).hex()
         fields["signature"] = blob
         return user_op_hash, packed(blob), fields
 
 
 PRE_VERIFICATION_GAS = 450_000
+# Empty callData skips execution. Leave the call budget below EntryPoint's unused gas penalty threshold.
+UPDATE_CALL_GAS = 30_000
 
 
-def send(account, what, call_data, verification_gas, call_gas, both):
+def send(account, what, call_data, verification_gas, call_gas, both, update=b""):
     base_fee = int(cast("basefee", "--rpc-url", RPC))
     priority_fee = GWEI // 10
     max_fee = 2 * base_fee + priority_fee
     print("\n%s\n  signing (%s)..." % (what, "ECDSA and leanSphincs" if both else "leanSphincs alone"), flush=True)
-    user_op_hash, packed, fields = account.operation(call_data, verification_gas, call_gas, max_fee, priority_fee, both)
+    user_op_hash, packed, fields = account.operation(call_data, verification_gas, call_gas, max_fee, priority_fee,
+                                                     both, update)
     print("  userOpHash %s, signature %d bytes" % (user_op_hash, len(fields["signature"]) // 2 - 1))
     relay = account.relay
     # a call of handleOps first: it reverts with the EntryPoint's reason if the operation is not valid
@@ -202,10 +216,10 @@ def main():
         cast("send", account.address, "--value", "3000000000000000", "--private-key", FUNDER_KEY, "--rpc-url", RPC)
         print("funded with 0.003 ether")
 
-    # A previous operation may have created the proxy but failed to install its target.
+    # This works for both an undeployed address and a proxy still running the bootloader.
     if current != IMPLEMENTATION.lower():
-        migrate = cast("calldata", "migrate(address,bytes)", IMPLEMENTATION, "0x")
-        send(account, "1. install LeanAccountWith4337 at the proxy address", migrate, 499_999, 250_000, True)
+        send(account, "1. install LeanAccountWith4337 at the proxy address", "0x", 499_999, UPDATE_CALL_GAS, True,
+             update=bytes.fromhex(IMPLEMENTATION[2:]))
         assert account.implementation() == IMPLEMENTATION.lower()
         assert account.signer_count() == 2
 
@@ -219,9 +233,10 @@ def main():
         # Put the proposed signer's proof in a separate transaction to keep the UserOperation below 8 KiB.
         cast("send", account.address, "proveSigners4337((address,bytes)[],bytes[])", signers,
              "[0x%s]" % proof.hex(), "--private-key", FUNDER_KEY, "--rpc-url", RPC)
-        rotate = cast("calldata", "setSigners4337((address,bytes)[],bytes[])", signers, "[]")
-        send(account, "3. the account removes its ECDSA signer",
-             cast("calldata", "execute(address,uint256,bytes)", account.address, "0", rotate), 400_000, 1_000_000, True)
+        # A zero migration target keeps the current implementation. Empty proofs use the staged proof.
+        rotate = cast("abi-encode", "rotate((address,bytes)[],bytes[])", signers, "[]")
+        send(account, "3. the account removes its ECDSA signer", "0x", 499_999, UPDATE_CALL_GAS, True,
+             update=bytes(20) + bytes.fromhex(rotate[2:]))
         assert account.signer_count() == 1
     send(account, "4. a payment of 0.0001 ether with the leanSphincs signature alone", pay, 400_000, 150_000, False)
     print("\nthe signers of the account now: %s" % call(account.address, "signers()((address,bytes)[])"))

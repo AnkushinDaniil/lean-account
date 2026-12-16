@@ -548,10 +548,26 @@ contract FramesTest is FrameSetup {
         new LeanAccountWith4337(entryPoint, otherHelper);
     }
 
-    /// The instructions EIP-8141 bans in the validation of a transaction of the public mempool that are never
-    /// executed by an account at all are not in its code: nothing that reads the block or a balance, creates,
-    /// delegates or destroys. (SSTORE and GAS are in the code, for what the account does after validation: the
-    /// signers it stores, the gas it passes to the calls of a user operation.)
+    /// Trap any TLOAD or TSTORE in the dual wallet while validating a Frame. These
+    /// instructions belong exclusively to the ERC-4337 pending execution check.
+    function test_verifyFrameDoesNotUseTransientStorage() public {
+        bytes memory code = address(frameCode).code;
+        for (uint256 i; i < code.length; ++i) {
+            uint8 op = uint8(code[i]);
+            if (op == 0x5c || op == 0x5d) code[i] = 0xfe;
+            if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
+        }
+        vm.etch(address(frameCode), code);
+        IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](1);
+        list[0] = _signer(ecdsaVerifier, aliceBytes);
+        LeanAccountWith4337 account = _frameAccount(list);
+        _proveEcdsa(aliceKey, 0, _begin(address(account)));
+        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
+        assertTrue(model.senderApproved());
+    }
+
+    /// Check instructions excluded from the entire dual account runtime. This cannot cover
+    /// instructions used in other paths, such as SSTORE in execution or TSTORE in ERC-4337.
     function test_theCodeHasNoInstructionBannedInValidation() public view {
         bytes memory code = address(implementation).code;
         uint256 end = code.length - 2 - ((uint256(uint8(code[code.length - 2])) << 8) | uint8(code[code.length - 1]));
@@ -564,28 +580,9 @@ contract FramesTest is FrameSetup {
             if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
         }
         // GASPRICE BLOCKHASH COINBASE TIMESTAMP NUMBER PREVRANDAO GASLIMIT BASEFEE BLOBBASEFEE SLOTNUM
-        // CREATE CREATE2 SETDELEGATE INVALID SELFDESTRUCT BALANCE SELFBALANCE, and TLOAD TSTORE CALLCODE
-        uint8[20] memory banned = [
-            0x3a,
-            0x40,
-            0x41,
-            0x42,
-            0x43,
-            0x44,
-            0x45,
-            0x48,
-            0x4a,
-            0x4b,
-            0xf0,
-            0xf5,
-            0xf6,
-            0xfe,
-            0xff,
-            0x31,
-            0x47,
-            0x5c,
-            0x5d,
-            0xf2
+        // CREATE CREATE2 SETDELEGATE INVALID SELFDESTRUCT BALANCE SELFBALANCE, and CALLCODE
+        uint8[18] memory banned = [
+            0x3a, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x48, 0x4a, 0x4b, 0xf0, 0xf5, 0xf6, 0xfe, 0xff, 0x31, 0x47, 0xf2
         ];
         for (uint256 i = 0; i < banned.length; i++) {
             assertEq(count[banned[i]], 0, string.concat("instruction ", vm.toString(banned[i])));

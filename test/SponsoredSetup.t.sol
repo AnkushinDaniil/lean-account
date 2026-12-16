@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {PortableAccountCore} from "../src/PortableAccountCore.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
@@ -19,7 +20,7 @@ contract SponsoredDelegationHarness is LeanAccountWith4337 {
 
     constructor(IEntryPoint entryPoint_, address helper) LeanAccountWith4337(entryPoint_, helper) {}
 
-    function _setSelfDelegate(address target) internal override {
+    function _setSelfDelegate(address target) internal override(FrameValidation, PortableAccountCore) {
         pendingDelegate = target;
     }
 }

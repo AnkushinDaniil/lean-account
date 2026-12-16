@@ -52,16 +52,35 @@ contract AccountBootloaderTest is Setup {
     bytes18 constant SEED = bytes18(keccak256("seed"));
     bytes18 constant ROOT = bytes18(keccak256("root"));
 
-    function _boot(address target, bytes memory setup, LeanSphincsSigner.Key memory key)
+    function _bootOp(bytes memory application, LeanSphincsSigner.Key memory key)
         private
         view
         returns (PackedUserOperation memory op)
     {
         address sender = factory.getAddress(alice, key.pkSeed, key.pkRoot);
         bytes memory init = sender.code.length == 0 ? _initCode(alice, key.pkSeed, key.pkRoot) : bytes("");
-        op = _op(sender, init, abi.encodeCall(IPortableAccountCore.migrate, (target, setup)));
+        op = _op(sender, init, application);
         op.accountGasLimits = bytes32((uint256(499_999) << 128) | 250_000);
         op.preVerificationGas = 450_000;
+    }
+
+    function _boot(address target, bytes memory setup, LeanSphincsSigner.Key memory key)
+        private
+        view
+        returns (PackedUserOperation memory)
+    {
+        return _bootOp(abi.encodeCall(IPortableAccountCore.migrate, (target, setup)), key);
+    }
+
+    function _signInstall(PackedUserOperation memory op, address target, LeanSphincsSigner.Key memory key)
+        private
+        view
+    {
+        bytes memory update = abi.encodePacked(target);
+        bytes32 digest = bootloader.validationUpdateHash(
+            op.sender, 0, _hybridSigners(alice, key), entryPoint.getUserOpHash(op), update
+        );
+        op.signature = _updateSignature(update, _hybrid(aliceKey, key, digest));
     }
 
     function test_addressCommitsOnlyToInitialKeysForThisRecipe() public view {
@@ -186,10 +205,10 @@ contract AccountBootloaderTest is Setup {
 
     function test_firstUserOperationInstallsDualAccountThenPays() public {
         LeanSphincsSigner.Key memory key = _key("boot");
-        PackedUserOperation memory op = _boot(address(implementation), "", key);
+        PackedUserOperation memory op = _bootOp("", key);
         vm.deal(op.sender, 10 ether);
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        assertEq(abi.encode(op).length, 6432);
+        _signInstall(op, address(implementation), key);
+        assertEq(abi.encode(op).length, 6336);
         vm.expectEmit(address(issuer));
         emit BootloaderFactory.AccountCreated(op.sender);
         vm.expectEmit(op.sender);
@@ -217,42 +236,67 @@ contract AccountBootloaderTest is Setup {
     function test_singleHybridAuthorizationInstallsAndPaysInFirstOperation() public {
         LeanSphincsSigner.Key memory key = _key("first payment");
         bytes memory payment = abi.encodeCall(BaseAccount.execute, (recipient, 1 ether, ""));
-        PackedUserOperation memory op = _boot(address(implementation), payment, key);
+        PackedUserOperation memory op = _bootOp(payment, key);
         vm.deal(op.sender, 10 ether);
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        assertEq(op.signature.length, 2 + ECDSA_SIGNATURE + 2 + LEAN_SPHINCS_SIGNATURE);
-        assertEq(abi.encode(op).length, 6592);
-        bytes memory changed = abi.encodeCall(BaseAccount.execute, (recipient, 2 ether, ""));
-        op.callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), changed));
+        _signInstall(op, address(implementation), key);
+        assertEq(op.signature.length, 8 + 20 + 2 + ECDSA_SIGNATURE + 2 + LEAN_SPHINCS_SIGNATURE);
+        assertEq(abi.encode(op).length, 6496);
+        op.callData = abi.encodeCall(BaseAccount.execute, (recipient, 2 ether, ""));
+        _expectFailedOp("AA24 signature error");
+        _handle(op);
+        op.callData = payment;
+        bytes memory signed = op.signature;
+        op.signature = _flipped(signed, 8, 0);
         _expectFailedOp("AA24 signature error");
         _handle(op);
         assertEq(op.sender.code.length, 0);
-        op.callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), payment));
+        op.signature = signed;
         _handle(op);
         assertEq(recipient.balance, 1 ether);
         assertEq(LeanAccountWith4337(payable(op.sender)).implementation(), address(implementation));
         _assertSigners(IPortableAccountCore(op.sender), _hybridSigners(alice, key));
     }
 
-    function test_failedFirstPaymentRollsBackWalletAndCanRetry() public {
+    function test_failedFirstPaymentKeepsWalletAndRetriesPaymentOnly() public {
         LeanSphincsSigner.Key memory key = _key("failed payment");
         bytes memory payment = abi.encodeCall(BaseAccount.execute, (recipient, 20 ether, ""));
-        PackedUserOperation memory op = _boot(address(implementation), payment, key);
+        PackedUserOperation memory op = _bootOp(payment, key);
         vm.deal(op.sender, 10 ether);
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        _handle(op);
+        op.accountGasLimits = bytes32((uint256(495_000) << 128) | 250_000);
+        _signInstall(op, address(implementation), key);
+        _handleFailedExecution(op);
         assertEq(recipient.balance, 0);
         LeanAccountWith4337 account = LeanAccountWith4337(payable(op.sender));
-        assertEq(account.implementation(), address(bootloader));
-        assertEq(account.updateNonce(), 0);
+        assertEq(account.implementation(), address(implementation));
+        assertEq(account.updateNonce(), 1);
+        _assertSigners(account, _hybridSigners(alice, key));
+
         vm.deal(op.sender, 30 ether);
-        op = _boot(address(implementation), payment, key);
-        assertEq(op.initCode.length, 0);
+        op = _pay(account, 20 ether);
+        assertEq(op.nonce, 1);
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
-        assertEq(account.implementation(), address(implementation));
         assertEq(recipient.balance, 20 ether);
         assertEq(account.updateNonce(), 1);
+    }
+
+    function test_framesOnlyDestinationRequiresEmptyApplicationAndWorksWithPaymaster() public {
+        LeanSphincsSigner.Key memory key = _key("sponsor");
+        LeanAccount frames = new LeanAccount(new IPortableAccountCore.Signer[](0), frameHelper);
+        TestPaymasterAcceptAll sponsor = new TestPaymasterAcceptAll(entryPoint);
+        sponsor.deposit{value: 1 ether}();
+        PackedUserOperation memory op = _bootOp(abi.encodeCall(BaseAccount.execute, (recipient, 0, "")), key);
+        op.paymasterAndData = abi.encodePacked(address(sponsor), uint128(100_000), uint128(0));
+        _signInstall(op, address(frames), key);
+        vm.expectPartialRevert(IEntryPoint.FailedOpWithRevert.selector);
+        _handle(op);
+        assertEq(op.sender.code.length, 0);
+        op.callData = "";
+        _signInstall(op, address(frames), key);
+        _handle(op);
+        assertEq(LeanAccount(payable(op.sender)).implementation(), address(frames));
+        assertEq(op.sender.balance, 0);
+        assertLt(sponsor.getDeposit(), 1 ether);
     }
 
     function test_sponsoredFirstOperationCanInstallFramesOnlyWithSetup() public {
@@ -274,7 +318,7 @@ contract AccountBootloaderTest is Setup {
         _assertSigners(account, _hybridSigners(alice, key));
     }
 
-    function test_migrationBindsBothKeysDestinationAndSetup() public {
+    function test_atomicSetupBindsBothKeysDestinationAndSetup() public {
         LeanSphincsSigner.Key memory key = _key("bound");
         PackedUserOperation memory op = _boot(address(implementation), "", key);
         vm.deal(op.sender, 10 ether);

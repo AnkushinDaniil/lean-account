@@ -188,7 +188,7 @@ contract VerifiersTest is Setup {
 
     /// What the code of a validation may not do under ERC-7562 is not in the code that runs in one at all: no
     /// instruction that reads the block, the transaction's origin or price or a balance, none that creates a
-    /// contract, no DELEGATECALL, CALLCODE, SELFDESTRUCT or INVALID, no transient storage. The verifiers have no
+    /// contract, no DELEGATECALL, CALLCODE, SELFDESTRUCT or INVALID, no transient storage in verifiers. The verifiers have no
     /// storage; the code of the accounts has the accounts'. leanSphincs calls nothing, and never asks for the
     /// gas left.
     function test_theCodeHasNoInstructionForbiddenInValidation() public view {
@@ -223,8 +223,9 @@ contract VerifiersTest is Setup {
         for (uint256 c = 0; c < contracts.length; c++) {
             uint256[256] memory count = _instructions(contracts[c]);
             for (uint256 i = 0; i < forbidden.length; i++) {
-                // the account changes its code by DELEGATECALL (migration setup), not in a validation
-                if (c == 0 && forbidden[i] == 0xf4) continue;
+                // The account uses DELEGATECALL for setup outside validation. Its transient
+                // account-local pending flag follows the sender storage rules (ERC-7562 OP-070).
+                if (c == 0 && (forbidden[i] == 0xf4 || forbidden[i] == 0x5c || forbidden[i] == 0x5d)) continue;
                 assertEq(count[forbidden[i]], 0, string.concat(names[c], ": instruction ", vm.toString(forbidden[i])));
             }
             // SLOAD, SSTORE: the account's own signers, and nowhere else

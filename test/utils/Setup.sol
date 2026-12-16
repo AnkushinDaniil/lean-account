@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
@@ -205,6 +205,30 @@ abstract contract Setup is Test {
 
     function _pay(LeanAccountWith4337 account, uint256 amount) internal view returns (PackedUserOperation memory) {
         return _op(address(account), "", abi.encodeCall(BaseAccount.execute, (recipient, amount, "")));
+    }
+
+    function _updateSignature(bytes memory update, bytes memory signatures) internal pure returns (bytes memory) {
+        return abi.encodePacked(bytes4("BL01"), uint32(update.length), update, signatures);
+    }
+
+    /// Check the operation result separately from the outer bundle's success.
+    function _handleFailedExecution(PackedUserOperation memory op) internal {
+        bytes32 hash = entryPoint.getUserOpHash(op);
+        vm.recordLogs();
+        _handle(op);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory item = logs[i];
+            if (
+                item.emitter == address(entryPoint) && item.topics[0] == IEntryPoint.UserOperationEvent.selector
+                    && item.topics[1] == hash
+            ) {
+                (, bool success,,) = abi.decode(item.data, (uint256, bool, uint256, uint256));
+                assertFalse(success);
+                return;
+            }
+        }
+        fail("missing UserOperationEvent");
     }
 
     function _handle(PackedUserOperation memory op) internal {

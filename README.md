@@ -109,46 +109,78 @@ This path works before Frames. The bootloader pins EntryPoint v0.9 at
 `0x433709009B8330FDa32311DF1C2AFA402eD8D009` and expects its standard `SenderCreator`. A chain can deploy
 the bootloader without that EntryPoint. Using ERC-4337 requires the trusted deployment at that address.
 
+For a **mandatory installation**, put the migration in the signed validation update. Put only the
+optional application in `op.callData`. The current signers authorize both together. The factory deploys
+the proxy, the bootloader installs the wallet during validation, and EntryPoint calls the installed wallet
+during execution.
+
 ```solidity
 op.sender = factory4337.getAddress(owner, pkSeed, pkRoot);
 op.initCode = abi.encodePacked(
     address(factory4337), abi.encodeCall(factory4337.createAccount, (owner, pkSeed, pkRoot))
 );
-op.callData = abi.encodeCall(IPortableAccountCore.migrate, (implementation, initData));
+op.callData = abi.encodeCall(BaseAccount.execute, (recipient, amount, bytes(""))); // or "" for install only
+
+// Set nonce, gas, fees and any paymaster data before computing the hash.
+bytes memory update = abi.encodePacked(implementation); // address, exactly 20 bytes
+bytes32 digest = bootloader.validationUpdateHash(
+    op.sender, 0, factory4337.hybridSigners(owner, pkSeed, pkRoot), entryPoint.getUserOpHash(op), update
+);
+// Each current signer signs digest. Pack their signatures in order with two-byte lengths.
+op.signature = abi.encodePacked(bytes4("BL01"), uint32(update.length), update, signatures);
 ```
 
-1. Choose the destination. For installation alone, use empty `initData` for either Lean implementation.
-2. Fill in the nonce, gas, fees and optional paymaster data. Both keys sign the EntryPoint's `userOpHash`.
-   This binds the implementation and setup to the signed operation.
-3. EntryPoint asks `SenderCreator` to call `Factory4337` during validation. During execution, EntryPoint calls
-   `migrate` directly on the new proxy. There is no second signature inside `initCode`.
-
-To **install `LeanAccountWith4337` and pay in that same operation**, use the destination's
-`execute` as the signed `initData`. It runs in the proxy's context with EntryPoint as caller.
-The implementation switches after the payment succeeds. Changing the amount invalidates the signed operation.
-
-```solidity
-bytes memory payment = abi.encodeCall(BaseAccount.execute, (recipient, amount, bytes("")));
-op.callData = abi.encodeCall(IPortableAccountCore.migrate, (implementation, payment));
-```
+**Check the account state as well as the receipt.** If the payment fails but the bundle succeeds, the
+wallet stays installed and `updateNonce()` is 1. Retry just the payment at the next EntryPoint nonce.
+If a mandatory update fails, validation rejects the operation. A revert of the entire bundle also
+rolls back deployment and updates. If someone already deployed the proxy, verify its implementation
+and signers, omit `initCode` and sign the resulting operation.
 
 | First hybrid UserOperation, no paymaster | `abi.encode(op).length` |
 | --- | ---: |
-| [Lean dual wallet](test/AccountBootloader.t.sol), compact creation | 6,432 bytes |
-| Lean dual wallet, compact creation and first ETH payment | 6,592 bytes |
-| [Lean dual wallet](test/GenericBootloader.t.sol), full signer list | 6,752 bytes |
+| [Lean dual wallet](test/AccountBootloader.t.sol), compact creation | 6,336 bytes |
+| Lean dual wallet, compact creation and first ETH payment | 6,496 bytes |
+| [Lean dual wallet](test/GenericBootloader.t.sol), full signer list | 6,656 bytes |
 
-Each case uses one 5,646-byte leanSPHINCS signature and one 65-byte ECDSA signature, with a
-`verificationGasLimit` of 499,999. Additional setup, signer proofs and sponsor data take space.
-Check the full operation against the [ERC-7562 limit](https://eips.ethereum.org/EIPS/eip-7562#limitations)
-of 8,192 bytes. These local EntryPoint tests do not establish public bundler acceptance.
+Each case uses one 5,646-byte leanSPHINCS signature and one 65-byte ECDSA signature. Deployment,
+verification and migration share the verification gas budget. Simulate the complete operation, including
+any sponsor data, against [ERC-7562](https://eips.ethereum.org/EIPS/eip-7562#limitations). The local tests
+use limits up to 499,999 verification gas and check the 8,192-byte size limit. Public relay remains untested.
 
-If another party has already deployed the proxy, verify its implementation and signer list, omit `initCode`
-and sign the resulting operation. Public bundlers can reject redundant deployment data.
+#### Validation updates on ERC-4337
 
-Check the **UserOperation** result and `implementation()`. A successful bundle can contain a failed migration.
-If validation deployed the proxy and execution reverted, the proxy still points to the bootloader. Read the
-next nonce, omit `initCode` and sign a fresh migration. See [the ERC-4337 boot tests](test/AccountBootloader.t.sol).
+[`Validation4337`](src/Validation4337.sol) is shared by the bootloader and `LeanAccountWith4337`.
+For a mandatory update, `op.signature` starts with the four ASCII bytes `BL01`, then the four-byte big-endian
+update length, the update bytes and the usual length-prefixed signatures. The bootloader accepts only installation.
+The installed wallet also accepts explicit rotation, including [staged proofs](#erc-4337).
+
+| Mandatory change | Update bytes |
+| --- | --- |
+| Migrate | `bytes20(target)` |
+| Rotate | `bytes.concat(bytes20(0), abi.encode(next, proofs))` |
+| Rotate and migrate | `bytes.concat(bytes20(target), abi.encode(next, proofs))` |
+
+The source implementation's `validationUpdateHash` uses EIP-712 domain `LeanAccount`, version `1`,
+the chain ID and the account address. The type is
+`ValidationUpdate(bytes4 version,bytes32 state,bytes32 userOpHash,bytes execution)`.
+Use `BL01` for `version`, `keccak256(abi.encode(sourceImplementation, updateNonce, currentSigners))`
+for `state` and the full update bytes for `execution`. The EntryPoint's `userOpHash` covers the application
+and remains the receipt identifier. It excludes `op.signature`. Paymasters that restrict updates must
+also inspect and bind the update bytes.
+
+A migration checks the destination against the resulting signers. With empty `callData`, any compatible
+portable destination can be installed, including a Frames-only wallet. A follow-up application requires
+the destination to accept the EntryPoint and selector via `supportsExecution4337`. The dual wallet accepts
+`execute` and `executeBatch`. A transient flag blocks later validation updates for the same account once
+a call is pending in the bundle. This prevents a second update from redirecting the first call.
+Third-party wallets accepting the handoff must work immediately with the shared signers and reject
+later validation updates while the account's transient slot `keccak256("leanaccount.storage.PendingExecution")`
+is set. The selector check alone cannot guarantee either property.
+
+Validation updates never run arbitrary `initData`. For custom setup that must succeed together with
+migration, sign the ordinary `userOpHash` with `migrate(target, initData)` as `callData`. That explicit
+execution-time route keeps the old implementation on setup failure. Delegated EOAs also use the
+execution-time migration route because `SETSELFDELEGATE` takes effect at the end of the outer transaction.
 
 ### First use through Frames
 
@@ -164,8 +196,21 @@ SENDER   account.migrate(implementation, initData) with zero value
 ```
 
 For sponsored use, the account approves execution only and a second `VERIFY` frame approves payment.
-The bootloader checks the remaining frames before granting approval. Exactly one zero-value `SENDER` call to
-the account's `migrate` selector may follow the approvals. This also excludes extra post-payment calls.
+The bootloader requires a single zero-value migration to self after approval. To include a payment
+or another application call, append a zero-value guard and the call as one atomic batch.
+
+```text
+SENDER   account.migrate(implementation, initData)        flags 0
+SENDER   issuer.bootloader().requireUpdateSuccess()      flags 4 ┐ atomic
+SENDER   application call                               flags 0 ┘ batch
+```
+
+Under [draft EIP-8141](https://eips.ethereum.org/EIPS/eip-8141#behavior), public `VERIFY` is static.
+The update runs in its own frame. The guard calls the bootloader implementation directly and checks
+the preceding frame targeted the sender and succeeded. A failed update makes the guard revert, skipping
+the application. An application revert leaves a successful update intact. Both steps use the same signed
+transaction. Installed wallets can use this guard after `setSigners`, `migrate` or `setSignersAndMigrate`.
+Keep the update outside the guard's atomic batch.
 
 **Draft relay limit.** The [public validation prefix](https://eips.ethereum.org/EIPS/eip-8141#mempool) has
 a 500,000 state-gas budget. In the current build a typical new proxy writes eight nonzero storage slots
@@ -210,8 +255,8 @@ There is no threshold recovery or ERC-1271 message validation.
 
 [`PortableAccountCore`](src/PortableAccountCore.sol) implements the common migration procedure.
 
-1. The current account authorizes the operation. Use a direct `migrate` as ERC-4337 `callData` or a
-   `SENDER` self-call for Frames.
+1. The current signers authorize the [validation update](#validation-updates-on-erc-4337), an explicit
+   execution-time `migrate` call, or a `SENDER` self-call for Frames.
 2. The destination implementation must accept the live list through `IPortableImplementation.checkSigners`
    and return `SIGNER_STORAGE`. Our implementations perform this check only when called directly.
 3. If supplied, `initData` runs by delegatecall into the new code **before** switching. It sees the account's
@@ -244,7 +289,8 @@ A failed step reverts both changes, including consumption of any staged proofs.
 | Path | Call |
 | --- | --- |
 | Frames | `setSignersAndMigrate(next, implementation, initData)` as a `SENDER` self-call with claims from both lists |
-| ERC-4337 | `setSignersAndMigrate4337(next, proofs, implementation, initData)` directly as UserOperation `callData` |
+| ERC-4337 validation | [Signed rotation and migration](#validation-updates-on-erc-4337) with optional independent application |
+| ERC-4337 execution | `setSignersAndMigrate4337(next, proofs, implementation, initData)` directly as UserOperation `callData` |
 
 For ERC-4337, pass an empty proof array after [staging proofs](#erc-4337) if the combined signatures
 would exceed the public mempool limit. The migration is last. A delegated EOA continues to run its
@@ -313,10 +359,11 @@ as complete. See [the sponsored setup tests](test/SponsoredSetup.t.sol).
 
 ### ERC-4337
 
-Each signer signs the EntryPoint's `userOpHash`, which commits to the chain, account and EntryPoint. The
-signature field contains a two-byte big-endian length and the signature for each signer, in `signers()` order.
-An ECDSA signer uses `r || s || v` over the hash. leanSPHINCS signs `userOpHash || 0x00000000`. The hybrid
-envelope is 5,715 bytes. The PQ-only envelope is 5,648 bytes.
+Each signer signs the EntryPoint's `userOpHash` for ordinary operations or the
+[validation update digest](#validation-updates-on-erc-4337) for mandatory changes. Both bind the chain,
+account and EntryPoint. Encode a two-byte big-endian length and signature per signer in `signers()` order.
+ECDSA uses `r || s || v` over the digest. leanSPHINCS signs `digest || 0x00000000`. Before any update
+prefix, hybrid signatures occupy 5,715 bytes and PQ-only signatures occupy 5,648 bytes.
 
 `setSigners4337(next, proofs)` replaces the whole list in a self-call authorized by the current signers. Every
 proposed signer supplies a proof of possession over `setSignersHash(next)`, an EIP-712 digest that binds the
@@ -328,10 +375,10 @@ account, chain and ordered list. There are two ways to provide the proofs.
   chain's transaction limits.
 - **Staged.** Submit `proveSigners4337(next, proofs)` as a separate ordinary transaction. Anyone may relay it.
   It verifies the proofs for the exact proposed list and leaves the active signers unchanged. Then send a
-  UserOperation authorized by all current signers, with the account calling itself through `execute` to run
-  `setSigners4337(next, [])`. The call consumes the recorded proof and changes the signers. Alice can drop
-  ECDSA this way by proposing only her existing leanSPHINCS signer. This reduces the size of the UserOperation
-  at the cost of a separate proof-registration transaction.
+  UserOperation authorized by all current signers with an empty proof array in the validation update,
+  or a self-call to `setSigners4337(next, [])` for execution-time rotation. Both consume the recorded proof.
+  Alice can drop ECDSA this way by proposing only her existing leanSPHINCS signer. This reduces the
+  size of the UserOperation at the cost of a separate proof-registration transaction.
 
 ### Frames
 
@@ -368,7 +415,9 @@ only and derives different keys from upstream for the same seed.
 [`test/LeanAccount.t.sol`](test/LeanAccount.t.sol) runs the ERC-4337 path against an actual EntryPoint v0.9 in
 Foundry. It covers execution and signer replacement, including staged rotation within the UserOperation
 size limit. [`test/AccountBootloader.t.sol`](test/AccountBootloader.t.sol) covers deterministic creation, first
-migration, sponsorship, incompatible destinations and failed setup followed by a retry.
+migration, sponsorship, incompatible destinations and payment retries. [Validation update tests](test/Validation4337.t.sol)
+cover stale authority, mixed bundles, rollback of invalid updates and continued control by the new keys
+after a failed application.
 [`test/GenericBootloader.t.sol`](test/GenericBootloader.t.sol) covers the generic hybrid encoding, PQ-only
 creation, an ERC-7913 P-256 verifier, typed relay signatures and rollback.
 [ERC-4337](test/Updates.t.sol) and [Frames](test/frame/Updates.t.sol) update tests cover atomic rotation,
