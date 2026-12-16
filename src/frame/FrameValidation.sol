@@ -1,35 +1,90 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
+import {IPortableImplementation, SIGNER_STORAGE} from "../IPortableAccountCore.sol";
 import {IVerifier} from "../IVerifier.sol";
 import {PortableAccountCore} from "../PortableAccountCore.sol";
 import {FrameCode} from "./FrameCode.sol";
 import {IFrameVerifier} from "./IFrameVerifier.sol";
 
-/// Shared native claim checks for both wallet implementations.
-abstract contract FrameValidation is PortableAccountCore {
+/// Shared Frames validation, signer rotation, delegated EOA setup and migration.
+abstract contract FrameValidation is PortableAccountCore, IPortableImplementation, TokenCallbackHandler {
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
     uint256 private constant TXPARAM_SIG_HASH = 0x08;
-    uint256 internal constant TXPARAM_CURRENT_FRAME_INDEX = 0x0a;
+    uint256 private constant TXPARAM_CURRENT_FRAME_INDEX = 0x0a;
+    uint256 private constant FRAMEPARAM_RESOLVED_TARGET = 0x00;
+    uint256 private constant FRAMEPARAM_STATUS = 0x05;
     uint256 private constant FRAMEPARAM_ALLOWED_SCOPE = 0x06;
+
+    struct Claim {
+        address verifier;
+        bytes32 key;
+    }
 
     address public immutable frameHelper;
 
     error NotFrameEntryPoint();
     error FrameInstructionFailed();
-    error NoFrameVerifier(uint256 signer);
     error MissingClaim(uint256 signer, address frameVerifier, bytes32 key);
     error NothingToApprove();
+    error UpdateFailed();
 
     constructor(address frameHelper_) {
         require(frameHelper_.codehash == keccak256(FrameCode.FRAME_HELPER_RUNTIME), FrameInstructionFailed());
         frameHelper = frameHelper_;
     }
 
+    /// @notice In the same atomic batch as EOA delegation, prove each incoming key in a self-call.
+    function initialize(Signer[] calldata initial) external onlySelf {
+        _requireUninitialized();
+        require(_isDelegated(), NotPortableAccount());
+        _setFrameSigners(initial, _sigHash());
+    }
+
+    /// @notice Replace the signer list in a self-call. The same transaction must prove claims under every
+    ///         current signer and every proposed signer, even when execution has already been approved.
+    function setSigners(Signer[] calldata signers_) external onlySelf {
+        _setFrameSigners(signers_, _requireCurrentClaims());
+    }
+
+    /// @notice Rotate and migrate in one SENDER self-call. All current and proposed signers must
+    ///         prove claims for the same transaction. The destination must accept the new list.
+    function setSignersAndMigrate(Signer[] calldata next, address target, bytes calldata initData) external onlySelf {
+        _setFrameSigners(next, _requireCurrentClaims());
+        _migrate(target, initData);
+    }
+
+    /// @notice Call the implementation directly at the start of an atomic application batch.
+    ///         Skip that batch if the preceding account update failed, even after changing wallets.
+    function requireUpdateSuccess() external {
+        uint256 previous = _txParam(TXPARAM_CURRENT_FRAME_INDEX) - 1;
+        require(
+            _frameParam(previous, FRAMEPARAM_RESOLVED_TARGET) == uint160(msg.sender)
+                && _frameParam(previous, FRAMEPARAM_STATUS) == 1,
+            UpdateFailed()
+        );
+    }
+
+    function checkSigners(Signer[] calldata current) external view returns (bytes32) {
+        require(address(this) == IMPLEMENTATION, NotPortableAccount());
+        _checkSigners(current);
+        return SIGNER_STORAGE;
+    }
+
+    function _authorizeMigration() internal virtual override onlySelf {
+        // A legacy EOA can still originate a self-call. Require the active policy as well.
+        if (_isDelegated()) _requireCurrentClaims();
+    }
+
     /// @notice Approve execution, payment, or both, as requested by the current frame.
     function verifyFrame() external {
         require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
         _requireCurrentClaims();
+        _approveFrame();
+    }
+
+    function _approveFrame() internal {
         uint256 index = _txParam(TXPARAM_CURRENT_FRAME_INDEX);
         uint256 scope = _frameParam(index, FRAMEPARAM_ALLOWED_SCOPE);
         require(scope != 0, NothingToApprove());
@@ -51,33 +106,22 @@ abstract contract FrameValidation is PortableAccountCore {
         _replaceSigners(list);
     }
 
-    function _checkSigners(Signer[] memory list) internal view {
+    /// @dev Resolve each adapter once. The claims checked for uniqueness are the ones we authorize.
+    function _checkSigners(Signer[] memory list) internal view returns (Claim[] memory claims) {
         require(list.length != 0, NoSigners());
-        for (uint256 i = 0; i < list.length; i++) {
-            _checkSigner(list, i);
-        }
-    }
-
-    /// @dev Resolve once so native signer changes can also check the corresponding claim.
-    function _checkSigner(Signer[] memory list, uint256 i)
-        internal
-        view
-        returns (address frameVerifier, bytes32 frameKey)
-    {
-        IVerifier verifier = list[i].verifier;
-        bytes memory key = list[i].key;
-        (frameVerifier, frameKey) = _checkKey(verifier, key);
-        bytes32 keyHash = keccak256(key);
-        for (uint256 j = 0; j < i; j++) {
-            require(
-                address(verifier) != address(list[j].verifier) || keyHash != keccak256(list[j].key),
-                DuplicateSigner(verifier, key)
-            );
-            (address previousVerifier, bytes32 previousKey) = frameClaim(list[j].verifier, list[j].key);
-            require(
-                frameVerifier != previousVerifier || frameKey != previousKey,
-                DuplicateFrameClaim(frameVerifier, frameKey)
-            );
+        claims = new Claim[](list.length);
+        for (uint256 i; i < list.length; ++i) {
+            Signer memory signer = list[i];
+            (address verifier, bytes32 key) = _checkKey(signer.verifier, signer.key);
+            bytes32 keyHash = keccak256(signer.key);
+            for (uint256 j; j < i; ++j) {
+                require(
+                    address(signer.verifier) != address(list[j].verifier) || keyHash != keccak256(list[j].key),
+                    DuplicateSigner(signer.verifier, signer.key)
+                );
+                require(verifier != claims[j].verifier || key != claims[j].key, DuplicateFrameClaim(verifier, key));
+            }
+            claims[i] = Claim(verifier, key);
         }
     }
 
@@ -92,27 +136,29 @@ abstract contract FrameValidation is PortableAccountCore {
         require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
     }
 
+    function _setFrameSigners(Signer[] memory list, bytes32 sigHash) internal {
+        _requireClaims(list, sigHash);
+        _replaceSigners(list);
+    }
+
     function _requireCurrentClaims() internal returns (bytes32 sigHash) {
         sigHash = _sigHash();
-        Signer[] storage list = _signers();
-        require(list.length != 0, NoSigners());
-        for (uint256 i = 0; i < list.length; i++) {
-            Signer storage signer = list[i];
-            (address verifier, bytes32 key) = frameClaim(signer.verifier, signer.key);
-            require(verifier != address(0) && key != bytes32(0), NoFrameVerifier(i));
-            _requireClaim(i, verifier, key, sigHash);
+        _requireClaims(_signers(), sigHash);
+    }
+
+    function _requireClaims(Signer[] memory list, bytes32 sigHash) internal {
+        Claim[] memory claims = _checkSigners(list);
+        for (uint256 i; i < claims.length; ++i) {
+            Claim memory claim = claims[i];
+            require(_hasClaim(claim.verifier, claim.key, sigHash), MissingClaim(i, claim.verifier, claim.key));
         }
     }
 
-    function _requireClaim(uint256 index, address frameVerifier, bytes32 frameKey, bytes32 sigHash) internal {
-        require(_hasClaim(frameVerifier, frameKey, sigHash), MissingClaim(index, frameVerifier, frameKey));
-    }
-
-    function _txParam(uint256 param) internal returns (uint256) {
+    function _txParam(uint256 param) private returns (uint256) {
         return uint256(_instruction(abi.encodePacked(uint8(1), param)));
     }
 
-    function _frameParam(uint256 index, uint256 param) internal returns (uint256) {
+    function _frameParam(uint256 index, uint256 param) private returns (uint256) {
         return uint256(_instruction(abi.encodePacked(uint8(2), param, index)));
     }
 

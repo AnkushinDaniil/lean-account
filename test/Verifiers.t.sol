@@ -247,12 +247,12 @@ contract VerifiersTest is Setup {
         LeanSphincsSigner.Key memory key = _key("alice");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
         vm.record();
-        issuer.create(initial);
-        issuer.create(initial);
-        issuer.getAddress(initial);
-        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(issuer));
-        assertEq(reads.length + writes.length, 0, "CREATE2 issuer");
-        (reads, writes) = vm.accesses(address(bootloader));
+        factory.create(initial);
+        factory.create(initial);
+        factory.getAddress(initial);
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
+        assertEq(reads.length + writes.length, 0, "CREATE2 factory");
+        (reads, writes) = vm.accesses(address(initialImplementation));
         assertEq(reads.length + writes.length, 0, "bootloader");
         (reads, writes) = vm.accesses(address(implementation));
         assertEq(reads.length + writes.length, 0, "the implementation");

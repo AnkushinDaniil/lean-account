@@ -25,10 +25,10 @@ contract UpdatesTest is Setup {
     function test_rotationAndMigrationUseOneUpdateNonceAcrossImplementations() public {
         LeanSphincsSigner.Key memory key = _key("boot");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
-        address proxy = issuer.getAddress(initial);
+        address proxy = factory.getAddress(initial);
         uint256 deadline = block.timestamp + 1 days;
-        bytes32 digest = bootloader.migrationHash(proxy, address(implementation), "", deadline);
-        issuer.createAndMigrate(initial, address(implementation), "", deadline, _hybrid(aliceKey, key, digest));
+        bytes32 digest = initialImplementation.migrationHash(proxy, address(implementation), "", deadline);
+        factory.createAndMigrate(initial, address(implementation), "", deadline, _hybrid(aliceKey, key, digest));
         LeanAccountWith4337 account = LeanAccountWith4337(payable(proxy));
         vm.deal(proxy, 1 ether);
         assertEq(account.updateNonce(), 1);

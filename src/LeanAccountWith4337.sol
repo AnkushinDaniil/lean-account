@@ -7,7 +7,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {Validation4337, IExecution4337} from "./Validation4337.sol";
 import {IVerifier} from "./IVerifier.sol";
-import {LeanAccount} from "./LeanAccount.sol";
+import {FrameValidation} from "./frame/FrameValidation.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
@@ -34,7 +34,7 @@ contract LeanAccountWith4337 is Validation4337, BaseAccount, IExecution4337 {
     error FramesInitializationRequired();
     error InvalidProof();
 
-    constructor(IEntryPoint entryPoint_, address frameHelper_) LeanAccount(new Signer[](0), frameHelper_) {
+    constructor(IEntryPoint entryPoint_, address frameHelper_) FrameValidation(frameHelper_) {
         ENTRY_POINT = entryPoint_;
         // Avoid a call back into the EntryPoint during validation (ERC-7562).
         SENDER_CREATOR = address(entryPoint_.senderCreator());

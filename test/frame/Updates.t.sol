@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {LeanAccount} from "../../src/LeanAccount.sol";
+import {FrameValidation} from "../../src/frame/FrameValidation.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {LeanAccountHarness} from "./FrameModel.sol";
@@ -30,7 +30,7 @@ contract FrameUpdatesTest is FrameSetup {
     function test_guardSkipsApplicationAfterFailedUpdateAndAllowsSuccessfulRetry() public {
         IPortableAccountCore.Signer[] memory initial = new IPortableAccountCore.Signer[](1);
         initial[0] = _signer(ecdsaVerifier, aliceBytes);
-        LeanAccount account = _createAs(initial, address(frameCode));
+        FrameValidation account = _createAs(initial, address(frameCode));
         _guardedMigration(address(account), address(counter));
         assertEq(counter.count(), 0);
         assertEq(account.implementation(), address(frameCode));
@@ -57,7 +57,7 @@ contract FrameUpdatesTest is FrameSetup {
         initial[0] = _signer(ecdsaVerifier, aliceBytes);
         IPortableAccountCore.Signer[] memory next = new IPortableAccountCore.Signer[](1);
         next[0] = _signer(ecdsaVerifier, abi.encodePacked(bob));
-        LeanAccount account = _createAs(initial, address(frameCode));
+        FrameValidation account = _createAs(initial, address(frameCode));
         address proxy = address(account);
         bytes32 hash = _begin(proxy);
         _proveEcdsa(aliceKey, 0, hash);
@@ -86,7 +86,7 @@ contract FrameUpdatesTest is FrameSetup {
     function test_framesOnlyDelegateRequiresBothPoliciesAndRollsBackOnFailedDelegation() public {
         LeanAccountHarness source = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model);
         _delegate(address(source));
-        LeanAccount account = LeanAccount(payable(alice));
+        FrameValidation account = FrameValidation(payable(alice));
         LeanSphincsSigner.Key memory original = _key("original");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, original);
         _proved(true, original);

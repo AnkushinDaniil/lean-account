@@ -7,7 +7,6 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {LeanAccount} from "../../src/LeanAccount.sol";
 import {FrameValidation} from "../../src/frame/FrameValidation.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {LeanAccountWith4337Harness} from "./FrameModel.sol";
@@ -90,7 +89,7 @@ contract DelegationTest is FrameSetup {
     function test_initialize_ofAnEoaIsByTheEoaAlone() public {
         _delegate(address(implementation));
         IPortableAccountCore.Signer[] memory signers = _signersOf(_key("alice"));
-        address[4] memory callers = [address(this), address(issuer), address(entryPoint), FRAME_ENTRY_POINT];
+        address[4] memory callers = [address(this), address(factory), address(entryPoint), FRAME_ENTRY_POINT];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
             vm.expectRevert(LeanAccountWith4337.NotInitializer.selector);
@@ -110,7 +109,7 @@ contract DelegationTest is FrameSetup {
         LeanAccountWith4337 proxy = LeanAccountWith4337(payable(address(new ERC1967Proxy(address(implementation), ""))));
         vm.expectRevert(LeanAccountWith4337.NotInitializer.selector);
         proxy.initialize4337(signers);
-        vm.prank(address(issuer));
+        vm.prank(address(factory));
         vm.expectRevert(LeanAccountWith4337.NotInitializer.selector);
         proxy.initialize4337(signers);
         assertEq(proxy.signers().length, 0);
@@ -215,7 +214,7 @@ contract DelegationTest is FrameSetup {
         _proveLeanSphincs(key, 0, sigHash);
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
         _approved(true, key);
-        assertTrue(_self(abi.encodeCall(LeanAccount.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))));
+        assertTrue(_self(abi.encodeCall(FrameValidation.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))));
         _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
 
         _approved(false, key);

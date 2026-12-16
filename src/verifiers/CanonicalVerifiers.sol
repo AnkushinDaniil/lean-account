@@ -13,7 +13,7 @@ library CanonicalVerifiers {
 
     error UnexpectedVerifierCode(address verifier);
 
-    /// @dev Optional wallet-side profiles. The issuer has no dependency on either verifier.
+    /// @dev Optional wallet-side profiles. The factory has no dependency on either verifier.
     function hybridSigners(address owner, bytes18 seed, bytes18 root)
         internal
         view

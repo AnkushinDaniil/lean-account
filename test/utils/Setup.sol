@@ -11,8 +11,8 @@ import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {Bootloader} from "../../src/Bootloader.sol";
-import {BootloaderFactory} from "../../src/BootloaderFactory.sol";
+import {LeanAccount} from "../../src/LeanAccount.sol";
+import {UniversalAccountFactory} from "../../src/UniversalAccountFactory.sol";
 import {CanonicalVerifiers} from "../../src/verifiers/CanonicalVerifiers.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
@@ -47,8 +47,8 @@ abstract contract Setup is Test {
     IVerifier leanSphincsVerifier;
     IVerifier ecdsaVerifier;
     LeanAccountWith4337 implementation;
-    BootloaderFactory issuer;
-    Bootloader bootloader;
+    UniversalAccountFactory factory;
+    LeanAccount initialImplementation;
     Counter counter;
 
     address bundler = makeAddr("bundler");
@@ -61,14 +61,14 @@ abstract contract Setup is Test {
 
     function setUp() public virtual {
         new Deploy().deployVerifiers();
-        issuer = new BootloaderFactory();
-        bootloader = issuer.bootloader();
+        frameHelper = _deploy(FrameCode.FRAME_HELPER);
+        factory = new UniversalAccountFactory(frameHelper);
+        initialImplementation = factory.initialImplementation();
         vm.setNonce(ENTRY_POINT_V09, 1);
         deployCodeTo("EntryPoint.sol:EntryPoint", ENTRY_POINT_V09);
         entryPoint = EntryPoint(payable(ENTRY_POINT_V09));
         leanSphincsProof = address(0x81a3);
         vm.etch(leanSphincsProof, _deploy(FrameCode.LEAN_SPHINCS_PROOF).code);
-        frameHelper = _deploy(FrameCode.FRAME_HELPER);
         ecdsaVerifier = CanonicalVerifiers.ECDSA;
         leanSphincsVerifier = CanonicalVerifiers.LEAN_SPHINCS;
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();

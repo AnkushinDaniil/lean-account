@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install a wallet by signed relay, then use it through ERC-4337.
 
-    1. the funder submits the signers' authorization to install LeanAccountWith4337
+    1. the funder relays a signed migration from LeanAccount to LeanAccountWith4337
     2. the account makes a payment with both signatures
     3. both current signers authorize rotation to leanSphincs alone during validation
     4. a payment with the leanSphincs signature alone
@@ -11,13 +11,13 @@ a throwaway key sends a transaction to EntryPoint.handleOps. This works even whe
 an EIP-7702 delegation. The leanSphincs signatures use the upstream reference signer in
 lib/lean-sphincs/evm/sphincs.py (about a minute for key generation and some seconds per signature).
 
-    RPC_URL             the chain
-    PRIVATE_KEY         a test key that pays for setup and funds the account and fallback handleOps sender
-    BOOTLOADER_FACTORY  the BootloaderFactory address from Deploy.s.sol
-    IMPLEMENTATION      the LeanAccountWith4337 migration target
-    BUNDLER_URL         optional ERC-4337 bundler for the installed wallet's EntryPoint
-    E2E_STATE           optional file of the account's keys (another file is another account)
-    RECIPIENT           optional payment recipient (defaults to the address of PRIVATE_KEY)
+    RPC_URL                    the chain
+    PRIVATE_KEY                a test key that pays for setup and funds the account and fallback handleOps sender
+    UNIVERSAL_ACCOUNT_FACTORY  the UniversalAccountFactory address from Deploy.s.sol
+    IMPLEMENTATION             the LeanAccountWith4337 migration target
+    BUNDLER_URL                optional ERC-4337 bundler for the installed wallet's EntryPoint
+    E2E_STATE                  optional file of the account's keys (another file is another account)
+    RECIPIENT                  optional payment recipient (defaults to the address of PRIVATE_KEY)
 
 The keys of the account are made on the first run and kept in script/.e2e.json (not committed): throwaway keys of a
 test account. Needs Foundry's `cast`.
@@ -37,7 +37,7 @@ import sphincs
 STATE = os.environ.get("E2E_STATE") or os.path.join(HERE, ".e2e.json")
 RPC = os.environ.get("RPC_URL") or sys.exit("RPC_URL is not set")
 FUNDER_KEY = os.environ.get("PRIVATE_KEY") or sys.exit("PRIVATE_KEY is not set")
-FACTORY = os.environ.get("BOOTLOADER_FACTORY") or sys.exit("BOOTLOADER_FACTORY is not set")
+FACTORY = os.environ.get("UNIVERSAL_ACCOUNT_FACTORY") or sys.exit("UNIVERSAL_ACCOUNT_FACTORY is not set")
 IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
 BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against CanonicalVerifiers.sol.
@@ -72,7 +72,7 @@ def word(high, low):
 
 class Account:
     def __init__(self):
-        self.bootloader = call(FACTORY, "bootloader()(address)")
+        self.initial_implementation = call(FACTORY, "initialImplementation()(address)")
         self.entry_point = call(IMPLEMENTATION, "entryPoint()(address)")
         if os.path.exists(STATE):
             state = json.load(open(STATE))
@@ -101,14 +101,21 @@ class Account:
         return len(json.loads(call(self.address, "signers()((address,bytes)[])", "--json"))[0])
 
     def activate(self, current):
+        if current is not None and int(call(self.address, "updateNonce()(uint256)").split()[0]) != 0:
+            sys.exit("signed installation closed after a rotation or migration, use the active wallet to migrate")
         print("1. authorizing installation with both signers...", flush=True)
         deadline = str(int(cast("block", "latest", "-f", "timestamp", "--rpc-url", RPC)) + 3600)
         setup = (IMPLEMENTATION, "0x", deadline)
-        digest = call(self.bootloader, "migrationHash(address,address,bytes,uint256)(bytes32)", self.address, *setup)
+        digest = call(self.initial_implementation, "migrationHash(address,address,bytes,uint256)(bytes32)",
+                      self.address, *setup)
         signatures = self.signatures(digest, both=True)
         if current is None:
             args = (FACTORY, "createAndMigrate((address,bytes)[],address,bytes,uint256,bytes)", self.initial)
         else:
+            # A proxy can be deployed from the signer commitment before the keys are published.
+            if self.signer_count() == 0:
+                cast("send", self.address, "initializeProxy((address,bytes)[])", self.initial,
+                     "--private-key", FUNDER_KEY, "--rpc-url", RPC)
             args = (self.address, "migrateSigned(address,bytes,uint256,bytes)")
         receipt = json.loads(cast("send", *args, *setup, signatures, "--private-key", FUNDER_KEY,
                                   "--rpc-url", RPC, "--json"))
@@ -215,7 +222,7 @@ def main():
     print("EntryPoint %s, bundler: %s" % (account.entry_point, "yes" if BUNDLER else "no"))
 
     current = account.implementation()
-    if current not in (None, account.bootloader.lower(), IMPLEMENTATION.lower()):
+    if current not in (None, account.initial_implementation.lower(), IMPLEMENTATION.lower()):
         sys.exit("unexpected implementation %s" % current)
     if current != IMPLEMENTATION.lower():
         account.activate(current)

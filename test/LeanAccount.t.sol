@@ -123,7 +123,7 @@ contract LeanAccountTest is Setup {
 
         vm.expectRevert(IPortableAccountCore.AlreadyInitialized.selector);
         account.initialize4337(mallory);
-        vm.prank(address(issuer));
+        vm.prank(address(factory));
         vm.expectRevert(IPortableAccountCore.AlreadyInitialized.selector);
         account.initialize4337(mallory);
         _assertSigners(account, signers);
@@ -136,7 +136,7 @@ contract LeanAccountTest is Setup {
         LeanAccountWith4337 bare = LeanAccountWith4337(payable(address(new ERC1967Proxy(address(implementation), ""))));
         vm.expectRevert(LeanAccountWith4337.NotInitializer.selector);
         bare.initialize4337(mallory);
-        vm.prank(address(issuer));
+        vm.prank(address(factory));
         vm.expectRevert(LeanAccountWith4337.NotInitializer.selector);
         bare.initialize4337(mallory);
     }
@@ -422,7 +422,7 @@ contract LeanAccountTest is Setup {
         bytes[] memory proofs = new bytes[](1);
         proofs[0] = key.sign(account.setSignersHash(signers), 0);
 
-        address[3] memory callers = [address(this), address(issuer), alice];
+        address[3] memory callers = [address(this), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
             vm.expectRevert(IPortableAccountCore.NotSelf.selector);
@@ -548,7 +548,7 @@ contract LeanAccountTest is Setup {
         LeanAccountWith4337 account = _aliceAccount(key);
         LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
 
-        address[3] memory callers = [address(this), address(issuer), alice];
+        address[3] memory callers = [address(this), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
             vm.expectRevert(IPortableAccountCore.NotSelf.selector);
@@ -587,7 +587,7 @@ contract LeanAccountTest is Setup {
         BaseAccount.Call[] memory calls = new BaseAccount.Call[](1);
         calls[0] = BaseAccount.Call(recipient, 1 ether, "");
 
-        address[4] memory callers = [address(this), address(account), address(issuer), alice];
+        address[4] memory callers = [address(this), address(account), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             bytes memory denied = abi.encodeWithSelector(
                 BaseAccount.NotFromEntryPoint.selector, callers[i], address(account), address(entryPoint)
@@ -737,7 +737,7 @@ contract LeanAccountTest is Setup {
             address(ecdsaVerifier),
             address(leanSphincsVerifier),
             address(leanSphincs),
-            address(issuer)
+            address(factory)
         ];
         for (uint256 i = 0; i < others.length; i++) {
             (reads, writes) = vm.accesses(others[i]);

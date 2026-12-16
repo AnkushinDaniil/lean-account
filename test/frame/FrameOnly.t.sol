@@ -41,7 +41,7 @@ contract FrameOnlyTest is FrameSetup {
         vm.prank(sender);
         model.approve(APPROVE_EXECUTION_AND_PAYMENT);
         vm.signAndAttachDelegation(delegate, senderKey);
-        assertTrue(_senderFrame(sender, 0, abi.encodeCall(LeanAccount.initialize, (signers))));
+        assertTrue(_senderFrame(sender, 0, abi.encodeCall(FrameValidation.initialize, (signers))));
     }
 
     /// The transaction by which an EOA becomes this account: both claims, the approval of the default code, the
@@ -108,7 +108,7 @@ contract FrameOnlyTest is FrameSetup {
         _proveLeanSphincs(original, 0, digest);
         _installDelegate(bobEcdsaKey, address(onlyCode), initial);
 
-        bytes memory rotate = abi.encodeCall(LeanAccount.setSigners, (updated));
+        bytes memory rotate = abi.encodeCall(FrameValidation.setSigners, (updated));
         digest = _begin(bob);
         _proveLeanSphincs(original, 0, digest);
         _verify(bob, APPROVE_EXECUTION_AND_PAYMENT);
@@ -168,7 +168,7 @@ contract FrameOnlyTest is FrameSetup {
         _proveLeanSphincs(original, 0, digest);
         _proveLeanSphincs(replacement, 0, digest);
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
-        assertTrue(_senderFrame(dan, 0, abi.encodeCall(LeanAccount.setSigners, (next))));
+        assertTrue(_senderFrame(dan, 0, abi.encodeCall(FrameValidation.setSigners, (next))));
         assertEq(dan.codehash, codeHash);
         _assertSigners(danAccount, next);
 

@@ -36,7 +36,7 @@ contract Validation4337Test is Setup {
 
     function test_validationUpdateHashMatchesWalletTypedData() public view {
         Core.Signer[] memory initial = _list(alice);
-        address sender = issuer.getAddress(initial);
+        address sender = factory.getAddress(initial);
         bytes32 hash = keccak256("userOpHash");
         bytes memory update = abi.encodePacked(address(implementation));
         string memory typedData = string.concat(

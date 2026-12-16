@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
-import {LeanAccount} from "./LeanAccount.sol";
+import {FrameValidation} from "./frame/FrameValidation.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
 /// @dev A destination opts into receiving the application from this EntryPoint immediately after installation.
@@ -13,7 +13,7 @@ interface IExecution4337 {
 }
 
 /// @dev Signer rotation and migration during validation of an installed wallet's UserOperation.
-abstract contract Validation4337 is LeanAccount {
+abstract contract Validation4337 is FrameValidation {
     using TransientSlot for *;
 
     bytes4 internal constant UPDATE_VERSION = "BL01";

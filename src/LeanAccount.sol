@@ -1,70 +1,77 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
-import {IPortableImplementation, SIGNER_STORAGE} from "./IPortableAccountCore.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {IPortableAccountCore} from "./IPortableAccountCore.sol";
 import {FrameValidation} from "./frame/FrameValidation.sol";
+import {SignerValidation} from "./SignerValidation.sol";
 
-/// @notice Frames-only account. A blank implementation can be a migration target or EOA delegate.
-///         A standalone deployment with initial signers has fixed code.
-contract LeanAccount is FrameValidation, TokenCallbackHandler, IPortableImplementation {
-    uint256 private constant FRAMEPARAM_RESOLVED_TARGET = 0x00;
-    uint256 private constant FRAMEPARAM_STATUS = 0x05;
+interface IUniversalAccountFactory {
+    function getAddress(IPortableAccountCore.Signer[] calldata initial) external view returns (address);
+}
 
-    error UpdateFailed();
+/// @notice Frames account with signer rotation. The factory uses it as the initial implementation of every proxy.
+///         A standalone deployment with initial signers has fixed code. An empty list creates an implementation
+///         for proxies or delegated EOAs.
+contract LeanAccount is FrameValidation {
+    IUniversalAccountFactory private immutable FACTORY = IUniversalAccountFactory(msg.sender);
+
+    bytes32 private constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant MIGRATE_TYPEHASH =
+        keccak256("Migrate(address bootloader,address implementation,bytes initData,uint256 deadline)");
+
+    error WrongInitialSigners();
+    error InvalidAuthorization();
 
     constructor(Signer[] memory initialSigners, address frameHelper_) FrameValidation(frameHelper_) {
         if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
 
-    /// @notice Initialize an account in a self-call after installing its delegate. Include this call in the
-    ///         same atomic frame batch as the installation, with possession claims from every new signer.
-    function initialize(Signer[] calldata signers_) external onlySelf {
-        _requireUninitialized();
-        _setFrameSigners(signers_, _sigHash());
+    /// @notice Check every native claim without writing the signer list in the validation prefix.
+    function verifyInitialFrame(Signer[] calldata initial) external {
+        require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
+        _requireInitial(initial);
+        _requireClaims(initial, _sigHash());
+        _approveFrame();
     }
 
-    /// @notice Replace the signer list in a self-call. The same transaction must prove claims under every
-    ///         current signer and every proposed signer, even when execution has already been approved.
-    function setSigners(Signer[] calldata signers_) external onlySelf {
-        _setFrameSigners(signers_, _requireCurrentClaims());
+    /// @notice Anyone can record the exact initial list after deployment, including after payment approval.
+    function initializeProxy(Signer[] calldata initial) external {
+        _requireInitial(initial);
+        if (_signers().length == 0) _replaceSigners(initial);
     }
 
-    /// @notice Rotate and migrate in one SENDER self-call. All current and proposed signers must
-    ///         prove claims for the same transaction. The destination must accept the new list.
-    function setSignersAndMigrate(Signer[] calldata next, address target, bytes calldata initData) external onlySelf {
-        _setFrameSigners(next, _requireCurrentClaims());
-        _migrate(target, initData);
+    function _requireInitial(Signer[] memory initial) private view {
+        // A rotation or migration permanently closes activation, even if the original keys return.
+        require(updateNonce() == 0, AlreadyInitialized());
+        require(ERC1967Utils.getImplementation() == IMPLEMENTATION && !_isDelegated(), NotPortableAccount());
+        require(FACTORY.getAddress(initial) == address(this), WrongInitialSigners());
     }
 
-    /// @notice Call the implementation directly at the start of an atomic application batch.
-    ///         Skip that batch if the preceding account update failed, even after changing wallets.
-    function requireUpdateSuccess() external {
-        uint256 previous = _txParam(TXPARAM_CURRENT_FRAME_INDEX) - 1;
-        require(
-            _frameParam(previous, FRAMEPARAM_RESOLVED_TARGET) == uint160(msg.sender)
-                && _frameParam(previous, FRAMEPARAM_STATUS) == 1,
-            UpdateFailed()
-        );
+    /// @notice The proxy address commits to the complete ordered signer list. Delivery is permissionless.
+    function migrationHash(address account, address target, bytes calldata initData, uint256 deadline)
+        public
+        view
+        returns (bytes32)
+    {
+        bytes32 domain =
+            keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Bootloader"), keccak256("1"), block.chainid, account));
+        bytes32 message = keccak256(abi.encode(MIGRATE_TYPEHASH, IMPLEMENTATION, target, keccak256(initData), deadline));
+        return MessageHashUtils.toTypedDataHash(domain, message);
     }
 
-    function checkSigners(Signer[] calldata current) external view returns (bytes32) {
-        require(address(this) == IMPLEMENTATION, NotPortableAccount());
-        _checkSigners(current);
-        return SIGNER_STORAGE;
-    }
-
-    function _authorizeMigration() internal virtual override onlySelf {
-        // A legacy EOA can still originate a self-call. Require the active policy as well.
-        if (_isDelegated()) _requireCurrentClaims();
-    }
-
-    function _setFrameSigners(Signer[] memory list, bytes32 sigHash) private {
-        require(list.length != 0, NoSigners());
-        for (uint256 i = 0; i < list.length; i++) {
-            (address verifier, bytes32 key) = _checkSigner(list, i);
-            _requireClaim(i, verifier, key, sigHash);
-        }
-        _replaceSigners(list);
+    /// @notice The same authorization works at creation or on a previously deployed bootloader proxy.
+    function migrateSigned(address target, bytes calldata initData, uint256 deadline, bytes calldata signatures)
+        external
+    {
+        require(block.timestamp <= deadline, InvalidAuthorization());
+        Signer[] memory current = _signers();
+        _requireInitial(current);
+        bytes32 hash = migrationHash(address(this), target, initData, deadline);
+        require(SignerValidation.validate(current, signatures, hash) == 0, InvalidAuthorization());
+        // Setup sees the account itself as caller, regardless of who submitted the authorization.
+        this.migrate(target, initData);
     }
 }

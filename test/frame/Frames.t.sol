@@ -9,7 +9,6 @@ import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {LeanAccount} from "../../src/LeanAccount.sol";
 import {FrameValidation} from "../../src/frame/FrameValidation.sol";
 import {IFrameVerifier} from "../../src/frame/IFrameVerifier.sol";
 import {FrameModel} from "./FrameModel.sol";
@@ -289,7 +288,7 @@ contract FramesTest is FrameSetup {
             _senderFrame(
                 address(account),
                 0,
-                abi.encodeCall(LeanAccount.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))
+                abi.encodeCall(FrameValidation.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))
             )
         );
         _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
@@ -311,7 +310,7 @@ contract FramesTest is FrameSetup {
         next[0] = current[0];
         next[1] = current[1];
         next[2] = _signer(ecdsaVerifier, abi.encodePacked(guardian));
-        bytes memory update = abi.encodeCall(LeanAccount.setSigners, (next));
+        bytes memory update = abi.encodeCall(FrameValidation.setSigners, (next));
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
@@ -353,10 +352,10 @@ contract FramesTest is FrameSetup {
     function test_relayedInstallationWorksBeforeAndAfterFrames() public {
         LeanSphincsSigner.Key memory key = _key("before Frames");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
-        address sender = issuer.getAddress(initial);
+        address sender = factory.getAddress(initial);
         uint256 deadline = block.timestamp + 1 hours;
-        bytes32 hash = bootloader.migrationHash(sender, address(frameCode), "", deadline);
-        issuer.createAndMigrate(initial, address(frameCode), "", deadline, _hybrid(aliceKey, key, hash));
+        bytes32 hash = initialImplementation.migrationHash(sender, address(frameCode), "", deadline);
+        factory.createAndMigrate(initial, address(frameCode), "", deadline, _hybrid(aliceKey, key, hash));
         LeanAccountWith4337 account = LeanAccountWith4337(payable(sender));
         assertEq(account.implementation(), address(frameCode));
         _assertSigners(account, initial);

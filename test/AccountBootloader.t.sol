@@ -61,17 +61,17 @@ contract AccountBootloaderTest is Setup {
         returns (PackedUserOperation memory op, address predicted)
     {
         Core.Signer[] memory initial = _hybridSigners(alice, key);
-        predicted = issuer.getAddress(initial);
+        predicted = factory.getAddress(initial);
         uint256 deadline = block.timestamp + 1 hours;
-        bytes32 digest = bootloader.migrationHash(predicted, target, "", deadline);
+        bytes32 digest = initialImplementation.migrationHash(predicted, target, "", deadline);
         bytes memory install =
-            abi.encodeCall(issuer.createAndMigrate, (initial, target, "", deadline, _hybrid(aliceKey, key, digest)));
+            abi.encodeCall(factory.createAndMigrate, (initial, target, "", deadline, _hybrid(aliceKey, key, digest)));
 
         (address owner, uint256 ownerKey) = makeAddrAndKey("relayer");
         Core.Signer[] memory relaySigners = new Core.Signer[](1);
         relaySigners[0] = _signer(ecdsaVerifier, abi.encodePacked(owner));
         address relayer = address(_create(relaySigners));
-        op = _op(relayer, "", abi.encodeCall(BaseAccount.execute, (address(issuer), 0, install)));
+        op = _op(relayer, "", abi.encodeCall(BaseAccount.execute, (address(factory), 0, install)));
         // Signature verification for Alice and proxy deployment happen in execution.
         op.accountGasLimits = bytes32((uint256(200_000) << 128) | 1_000_000);
         op.preVerificationGas = 450_000;
@@ -131,7 +131,7 @@ contract AccountBootloaderTest is Setup {
 
     function test_bootloaderCannotBeTheUserOperationSender() public {
         Core.Signer[] memory initial = CanonicalVerifiers.hybridSigners(alice, SEED, ROOT);
-        address proxy = issuer.create(initial);
+        address proxy = factory.create(initial);
         vm.deal(proxy, 1 ether);
         bytes memory migration = abi.encodeCall(Core.migrate, (address(implementation), ""));
         PackedUserOperation memory op = _op(proxy, "", migration);
