@@ -11,7 +11,47 @@ import {LeanAccountHarness} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
 
 contract FrameUpdatesTest is FrameSetup {
-    function test_proxyCountsStandaloneAndBatchedFrameUpdates() public {
+    /// Place the guard on the source implementation so it remains callable across a migration.
+    function _guard(address previousTarget, bool updated) private returns (bool) {
+        model.beginGuard(previousTarget, updated);
+        return _senderFrame(address(frameCode), 0, abi.encodeCall(frameCode.requireUpdateSuccess, ()));
+    }
+
+    /// The application batch starts with the guard. If the preceding update failed it gets skipped.
+    function _guardedMigration(address sender, address destination) private {
+        _proveEcdsa(aliceKey, 0, _begin(sender));
+        _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
+        bool updated = _senderFrame(sender, 0, abi.encodeCall(IPortableAccountCore.migrate, (destination, "")));
+        bool passed = _guard(sender, updated);
+        assertEq(passed, updated);
+        if (passed) assertTrue(_senderFrame(address(counter), 0, abi.encodeCall(counter.increment, ())));
+    }
+
+    function test_guardSkipsApplicationAfterFailedUpdateAndAllowsSuccessfulRetry() public {
+        IPortableAccountCore.Signer[] memory initial = new IPortableAccountCore.Signer[](1);
+        initial[0] = _signer(ecdsaVerifier, aliceBytes);
+        LeanAccount account = _createAs(initial, address(frameCode));
+        _guardedMigration(address(account), address(counter));
+        assertEq(counter.count(), 0);
+        assertEq(account.implementation(), address(frameCode));
+        assertEq(account.updateNonce(), 0);
+        _guardedMigration(address(account), address(implementation));
+        assertEq(counter.count(), 1);
+        assertEq(account.implementation(), address(implementation));
+        assertEq(account.updateNonce(), 1);
+    }
+
+    function test_guardRejectsSuccessAtAnUnrelatedTarget() public {
+        IPortableAccountCore.Signer[] memory initial = new IPortableAccountCore.Signer[](1);
+        initial[0] = _signer(ecdsaVerifier, aliceBytes);
+        address sender = address(_createAs(initial, address(frameCode)));
+        _proveEcdsa(aliceKey, 0, _begin(sender));
+        _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
+        assertTrue(_senderFrame(recipient, 0, ""));
+        assertFalse(_guard(recipient, true));
+    }
+
+    function test_applicationFailurePreservesStandaloneAndBatchedFrameUpdates() public {
         (address bob, uint256 bobKey) = makeAddrAndKey("bob");
         IPortableAccountCore.Signer[] memory initial = new IPortableAccountCore.Signer[](1);
         initial[0] = _signer(ecdsaVerifier, aliceBytes);
@@ -35,6 +75,9 @@ contract FrameUpdatesTest is FrameSetup {
         vm.expectRevert(IPortableAccountCore.NotSelf.selector);
         account.setSignersAndMigrate(initial, address(implementation), "");
         assertTrue(_senderFrame(proxy, 0, action));
+        assertTrue(_guard(proxy, true));
+        // Empty calldata reverts at Counter, leaving the preceding signer and wallet updates intact.
+        assertFalse(_senderFrame(address(counter), 0, ""));
         assertEq(account.implementation(), address(implementation));
         assertEq(account.updateNonce(), 3);
         _assertSigners(account, initial);
@@ -52,7 +95,7 @@ contract FrameUpdatesTest is FrameSetup {
         assertEq(account.updateNonce(), 0);
 
         LeanSphincsSigner.Key memory replacement = _key("replacement");
-        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         bytes memory action = abi.encodeCall(account.setSignersAndMigrate, (next, address(frameCode), ""));
         // A legacy EOA can self-call with its ECDSA key. It still needs the original PQ key.
         _proved(true, replacement);

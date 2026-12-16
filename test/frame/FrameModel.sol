@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {PortableAccountCore} from "../../src/PortableAccountCore.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {FrameValidation} from "../../src/frame/FrameValidation.sol";
 
-/// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts and bootloader. The model
+/// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts. The model
 ///         runs PROOF verifiers, answers frame queries, records approvals and tracks pending delegations.
-/// @dev    Tests supply the signature hash and subsequent frame metadata. This omits wire encoding,
+/// @dev    Tests supply the signature hash and previous frame status. This omits wire encoding,
 ///         gas accounting, fee settlement and client enforcement of the proof execution environment.
 contract FrameModel {
     uint256 constant APPROVE_PAYMENT = 1;
@@ -26,18 +25,10 @@ contract FrameModel {
     bool public senderApproved;
     address public payer;
 
-    struct FollowingFrame {
-        uint256 mode;
-        address target;
-        uint256 value;
-        bytes data;
-        uint256 flags;
-    }
-
     uint256 verifyIndex;
     uint256 currentIndex;
+    address previousTarget;
     uint256 previousStatus;
-    FollowingFrame[] following;
 
     /// The transaction is invalid.
     error Invalid(string why);
@@ -47,7 +38,8 @@ contract FrameModel {
     function begin(address sender_, bytes32 sigHash_) external {
         transaction++;
         verifyIndex = 0;
-        delete following;
+        previousTarget = address(0);
+        previousStatus = 0;
         (sender, sigHash) = (sender_, sigHash_);
         inTransaction = true;
         (allowedScope, senderApproved, payer) = (0, false, address(0));
@@ -64,22 +56,10 @@ contract FrameModel {
         verifyIndex++;
     }
 
-    function deployFrame() external {
-        verifyIndex++;
-    }
-
-    /// Append a frame visible to the bootloader during the upcoming VERIFY.
-    function thenFrame(uint256 mode, address target, uint256 value, bytes calldata data) external {
-        following.push(FollowingFrame(mode, target, value, data, 0));
-    }
-
-    function thenFrame(uint256 mode, address target, uint256 value, bytes calldata data, uint256 flags) external {
-        following.push(FollowingFrame(mode, target, value, data, flags));
-    }
-
-    /// Begin the guard in a transaction ending with update, guard and application.
-    function beginGuard(bool updated) external {
-        currentIndex = verifyIndex + following.length - 1;
+    /// Place the guard after VERIFY and an update, reporting that update's target and outcome.
+    function beginGuard(address target, bool updated) external {
+        currentIndex = verifyIndex + 2;
+        previousTarget = target;
         previousStatus = updated ? 1 : 0;
     }
 
@@ -89,7 +69,6 @@ contract FrameModel {
         uint256 param = uint256(bytes32(input[1:33]));
         if (op == 1) {
             if (param == 0x08) return sigHash;
-            if (param == 0x09) return bytes32(verifyIndex + 1 + following.length);
             if (param == 0x0a) return bytes32(currentIndex);
         }
         if (op == 3) {
@@ -98,18 +77,10 @@ contract FrameModel {
         }
         uint256 index = uint256(bytes32(input[33:65]));
         if (op == 2 && index == verifyIndex && param == 6) return bytes32(allowedScope);
-        FollowingFrame storage frame = following[index - verifyIndex - 1];
-        if (op == 2) {
-            if (param == 0) return bytes32(uint256(uint160(frame.target)));
-            if (param == 2) return bytes32(frame.mode);
-            if (param == 3) return bytes32(frame.flags);
-            if (param == 4) return bytes32(frame.data.length);
-            if (param == 5 && index + 1 == currentIndex) return bytes32(previousStatus);
-            if (param == 8) return bytes32(frame.value);
+        if (op == 2 && index + 1 == currentIndex) {
+            if (param == 0) return bytes32(uint256(uint160(previousTarget)));
+            if (param == 5) return bytes32(previousStatus);
         }
-        // FRAMEDATALOAD at offset zero returns the first word only, right-padded with zeroes.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        if (op == 6 && param == 0) return bytes32(frame.data);
         revert Invalid("unknown Frame instruction");
     }
 
@@ -201,7 +172,7 @@ contract LeanAccountWith4337Harness is LeanAccountWith4337 {
         MODEL.approve(scope);
     }
 
-    function _setSelfDelegate(address delegate) internal override(FrameValidation, PortableAccountCore) {
+    function _setSelfDelegate(address delegate) internal override {
         MODEL.setSelfDelegate(delegate);
     }
 }

@@ -6,7 +6,6 @@
 /// Operand orders, from the top of the stack:
 ///   TXPARAM (0xb0): param
 ///   FRAMEPARAM (0xb3): frameIndex, param
-///   FRAMEDATALOAD (0xb1): offset, frameIndex
 ///   HASCLAIM (0xb4): verifier, key, msg
 ///   APPROVE (0xaa): offset, length, scope
 ///   SETSELFDELEGATE (0xa7): delegate_address; it records the pending delegate and ends the call
@@ -18,7 +17,6 @@
 ///   0x03  HASCLAIM(verifier = a, key = b, msg = c)      -> 32 bytes
 ///   0x04  APPROVE(offset = 0, length = 0, scope = a)    exits this call successfully, with no data
 ///   0x05  SETSELFDELEGATE(delegate_address = a)         exits this call successfully, with no data
-///   0x06  FRAMEDATALOAD(offset = a, frameIndex = b)     -> 32 bytes
 /// Anything else reverts. Outside a frame transaction the instructions of EIP-8141 halt, and so does the call;
 /// SETSELFDELEGATE halts in an account that is not a delegated EOA.
 object "FrameHelper" {
@@ -47,10 +45,6 @@ object "FrameHelper" {
             }
             case 5 {
                 verbatim_1i_0o(hex"a7", a)
-            }
-            case 6 {
-                mstore(0, verbatim_2i_1o(hex"b1", a, calldataload(33)))
-                return(0, 32)
             }
             default {
                 revert(0, 0)

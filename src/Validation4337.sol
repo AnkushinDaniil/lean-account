@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
-import {PortableAccountCore} from "./PortableAccountCore.sol";
+import {LeanAccount} from "./LeanAccount.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
 /// @dev A destination opts into receiving the application from this EntryPoint immediately after installation.
@@ -12,8 +12,8 @@ interface IExecution4337 {
     function supportsExecution4337(address caller, bytes4 selector) external view returns (bool);
 }
 
-/// @dev Shared by the bootloader and the installed wallet. Only the installed wallet allows rotation.
-abstract contract Validation4337 is PortableAccountCore {
+/// @dev Signer rotation and migration during validation of an installed wallet's UserOperation.
+abstract contract Validation4337 is LeanAccount {
     using TransientSlot for *;
 
     bytes4 internal constant UPDATE_VERSION = "BL01";
@@ -27,8 +27,8 @@ abstract contract Validation4337 is PortableAccountCore {
     error PendingExecution();
     error UnsupportedExecution();
 
-    /// @notice Call on the source implementation. For a fresh proxy use its predicted address,
-    ///         zero update nonce and the ordered initial list. userOpHash already binds the application.
+    /// @notice Call on the source implementation with the current nonce and ordered list.
+    ///         userOpHash already binds the application.
     function validationUpdateHash(
         address account,
         uint256 nonce,
@@ -94,7 +94,5 @@ abstract contract Validation4337 is PortableAccountCore {
         }
     }
 
-    function _rotate4337(bytes calldata) internal virtual {
-        revert InvalidUpdate();
-    }
+    function _rotate4337(bytes calldata rotation) internal virtual;
 }

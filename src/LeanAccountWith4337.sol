@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
@@ -12,7 +11,7 @@ import {LeanAccount} from "./LeanAccount.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
-contract LeanAccountWith4337 is LeanAccount, BaseAccount, Validation4337, IExecution4337 {
+contract LeanAccountWith4337 is Validation4337, BaseAccount, IExecution4337 {
     bytes3 private constant ECDSA_DISABLED_PREFIX = 0xef0101;
 
     bytes32 private constant SIGNER_TYPEHASH = keccak256("Signer(address verifier,bytes key)");
@@ -158,7 +157,7 @@ contract LeanAccountWith4337 is LeanAccount, BaseAccount, Validation4337, IExecu
         require(verifier.isKey(key), InvalidKey(verifier, key));
     }
 
-    function _authorizeMigration() internal override(LeanAccount, PortableAccountCore) {
+    function _authorizeMigration() internal override {
         if (msg.sender != address(ENTRY_POINT)) super._authorizeMigration();
     }
 

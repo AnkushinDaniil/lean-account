@@ -85,7 +85,7 @@ contract FrameOnlyTest is FrameSetup {
     /// An account without ECDSA from the start: one leanSphincs signer.
     function test_anAccountOfOneLeanSphincsSigner() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        IPortableAccountCore.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         _proved(true, key);
         _installDelegate(aliceKey, address(onlyCode), signers);
 
@@ -98,9 +98,8 @@ contract FrameOnlyTest is FrameSetup {
         LeanAccount bobAccount = LeanAccount(payable(bob));
         LeanSphincsSigner.Key memory original = _key("bob original");
         LeanSphincsSigner.Key memory replacement = _key("bob replacement");
-        IPortableAccountCore.Signer[] memory initial = factory.leanSphincsSigners(original.pkSeed, original.pkRoot);
-        IPortableAccountCore.Signer[] memory updated =
-            factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(original.pkSeed, original.pkRoot);
+        IPortableAccountCore.Signer[] memory updated = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         assertEq(bob.code.length, 0);
         vm.deal(bob, 10 ether);
 
@@ -136,7 +135,7 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_danDeploysAStandaloneFramesAccountAndSpends() public {
         LeanSphincsSigner.Key memory key = _key("dan");
-        IPortableAccountCore.Signer[] memory initial = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes32 salt = keccak256("dan");
         bytes32 initCodeHash =
             keccak256(abi.encodePacked(type(LeanAccountHarness).creationCode, abi.encode(initial, frameHelper, model)));
@@ -158,8 +157,8 @@ contract FrameOnlyTest is FrameSetup {
     function test_danRotatesSignersWithoutRedelegating() public {
         LeanSphincsSigner.Key memory original = _key("dan");
         LeanSphincsSigner.Key memory replacement = _key("dan replacement");
-        IPortableAccountCore.Signer[] memory initial = factory.leanSphincsSigners(original.pkSeed, original.pkRoot);
-        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(original.pkSeed, original.pkRoot);
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         LeanAccount danAccount = new LeanAccountHarness(initial, frameHelper, model);
         address dan = address(danAccount);
         bytes32 codeHash = dan.codehash;
@@ -197,7 +196,7 @@ contract FrameOnlyTest is FrameSetup {
         (address carter, uint256 carterEcdsaKey) = makeAddrAndKey("carter");
         LeanAccountWith4337 carterAccount = LeanAccountWith4337(payable(carter));
         LeanSphincsSigner.Key memory key = _key("carter");
-        IPortableAccountCore.Signer[] memory initial = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         assertEq(carter.code.length, 0);
         vm.deal(carter, 10 ether);
 

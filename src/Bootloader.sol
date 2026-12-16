@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
-import {Boot4337} from "./boot/Boot4337.sol";
-import {BootFrames} from "./boot/BootFrames.sol";
+import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {SignerValidation} from "./SignerValidation.sol";
 
-/// @notice Initial proxy implementation. Every route ends at the same signer-preserving migrate().
-contract Bootloader is Boot4337, BootFrames {
+/// @notice Initial proxy implementation. Anyone can deliver the signers' one-time wallet installation.
+contract Bootloader is PortableAccountCore {
     address private immutable FACTORY = msg.sender;
 
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant MIGRATE_TYPEHASH =
-        keccak256("Migrate(address bootloader,address relayer,address implementation,bytes initData,uint256 deadline)");
+        keccak256("Migrate(address bootloader,address implementation,bytes initData,uint256 deadline)");
 
     error NotCreatingProxy();
     error InvalidAuthorization();
@@ -25,37 +23,30 @@ contract Bootloader is Boot4337, BootFrames {
         _replaceSigners(initial);
     }
 
-    /// @notice Digest for a direct relay. The proxy address commits to the complete initial signer list.
-    function migrationHash(address account, address relayer, address target, bytes calldata initData, uint256 deadline)
+    /// @notice The proxy address commits to the complete ordered signer list. Delivery is permissionless.
+    function migrationHash(address account, address target, bytes calldata initData, uint256 deadline)
         public
         view
         returns (bytes32)
     {
         bytes32 domain =
             keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Bootloader"), keccak256("1"), block.chainid, account));
-        bytes32 message =
-            keccak256(abi.encode(MIGRATE_TYPEHASH, IMPLEMENTATION, relayer, target, keccak256(initData), deadline));
+        bytes32 message = keccak256(abi.encode(MIGRATE_TYPEHASH, IMPLEMENTATION, target, keccak256(initData), deadline));
         return MessageHashUtils.toTypedDataHash(domain, message);
     }
 
-    /// @notice A named relayer can also finish a previously deployed proxy directly.
-    function migrateSigned(
-        address relayer,
-        address target,
-        bytes calldata initData,
-        uint256 deadline,
-        bytes calldata signatures
-    ) external {
-        require(msg.sender == FACTORY || msg.sender == relayer, InvalidAuthorization());
+    /// @notice The same authorization works at creation or on a previously deployed bootloader proxy.
+    function migrateSigned(address target, bytes calldata initData, uint256 deadline, bytes calldata signatures)
+        external
+    {
         require(block.timestamp <= deadline, InvalidAuthorization());
-        bytes32 hash = migrationHash(address(this), relayer, target, initData, deadline);
+        bytes32 hash = migrationHash(address(this), target, initData, deadline);
         require(SignerValidation.validate(_signers(), signatures, hash) == 0, InvalidAuthorization());
+        // Setup sees the account itself as caller, regardless of who submitted the authorization.
         this.migrate(target, initData);
     }
 
-    function _authorizeMigration() internal view override {
-        require(msg.sender == address(this) || msg.sender == address(entryPoint), NotSelf());
-        require(ERC1967Utils.getImplementation() == IMPLEMENTATION, NotPortableAccount());
+    function _authorizeMigration() internal view override onlySelf {
         // The shared migration code increments this before setup can call out.
         require(updateNonce() == 0, AlreadyInitialized());
     }

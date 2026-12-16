@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {PortableAccountCore} from "../src/PortableAccountCore.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
@@ -20,7 +19,7 @@ contract SponsoredDelegationHarness is LeanAccountWith4337 {
 
     constructor(IEntryPoint entryPoint_, address helper) LeanAccountWith4337(entryPoint_, helper) {}
 
-    function _setSelfDelegate(address target) internal override(FrameValidation, PortableAccountCore) {
+    function _setSelfDelegate(address target) internal override {
         pendingDelegate = target;
     }
 }
@@ -58,7 +57,7 @@ contract SponsoredSetupTest is Setup {
 
     function test_sponsorPaysForDelegationSetupAndFirstAction() public {
         LeanSphincsSigner.Key memory key = _key("new PQ key");
-        IPortableAccountCore.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes memory callData =
             abi.encodeCall(BaseAccount.execute, (address(counter), 0, abi.encodeCall(counter.increment, ())));
         bytes memory authorization = _setupProof(signers);
@@ -104,7 +103,7 @@ contract SponsoredSetupTest is Setup {
         returns (PackedUserOperation memory op, bytes32 digest, IPortableAccountCore.Signer[] memory signers)
     {
         LeanSphincsSigner.Key memory key = _key("Carter");
-        signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes memory callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), ""));
         (op, digest) = _sponsored(signers, _setupProof(signers), callData);
         op.signature = _pack(key.sign(digest, 0));

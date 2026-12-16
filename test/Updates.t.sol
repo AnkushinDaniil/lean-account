@@ -24,20 +24,19 @@ contract UpdatesTest is Setup {
 
     function test_rotationAndMigrationUseOneUpdateNonceAcrossImplementations() public {
         LeanSphincsSigner.Key memory key = _key("boot");
-        address proxy = factory.getAddress(alice, key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
+        address proxy = issuer.getAddress(initial);
+        uint256 deadline = block.timestamp + 1 days;
+        bytes32 digest = bootloader.migrationHash(proxy, address(implementation), "", deadline);
+        issuer.createAndMigrate(initial, address(implementation), "", deadline, _hybrid(aliceKey, key, digest));
         LeanAccountWith4337 account = LeanAccountWith4337(payable(proxy));
         vm.deal(proxy, 1 ether);
-        bytes memory init = _initCode(alice, key.pkSeed, key.pkRoot);
-        PackedUserOperation memory op =
-            _op(proxy, init, abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), "")));
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        _handle(op);
         assertEq(account.updateNonce(), 1);
 
-        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes[] memory proofs = new bytes[](1);
         proofs[0] = key.sign(account.setSignersHash(next), 0);
-        op = _selfOp(account, abi.encodeCall(account.setSigners4337, (next, proofs)));
+        PackedUserOperation memory op = _selfOp(account, abi.encodeCall(account.setSigners4337, (next, proofs)));
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
         assertEq(account.updateNonce(), 2);
@@ -89,7 +88,7 @@ contract UpdatesTest is Setup {
         LeanSphincsSigner.Key memory key = _key("current");
         LeanAccountWith4337 account = _aliceAccount(key);
         LeanSphincsSigner.Key memory replacement = _key("replacement");
-        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         bytes[] memory proofs = new bytes[](1);
         proofs[0] = replacement.sign(account.setSignersHash(next), 0);
         account.proveSigners4337(next, proofs);

@@ -6,7 +6,7 @@ import {PortableAccountCore} from "../PortableAccountCore.sol";
 import {FrameCode} from "./FrameCode.sol";
 import {IFrameVerifier} from "./IFrameVerifier.sol";
 
-/// Shared native claim checks for the bootloader and both live account profiles.
+/// Shared native claim checks for both wallet implementations.
 abstract contract FrameValidation is PortableAccountCore {
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
     uint256 private constant TXPARAM_SIG_HASH = 0x08;
@@ -33,7 +33,6 @@ abstract contract FrameValidation is PortableAccountCore {
         uint256 index = _txParam(TXPARAM_CURRENT_FRAME_INDEX);
         uint256 scope = _frameParam(index, FRAMEPARAM_ALLOWED_SCOPE);
         require(scope != 0, NothingToApprove());
-        _checkFrame(index, scope);
         _approve(scope);
     }
 
@@ -46,8 +45,6 @@ abstract contract FrameValidation is PortableAccountCore {
         (bool ok, bytes memory answer) = address(verifier).staticcall(abi.encodeCall(IFrameVerifier.frameClaim, (key)));
         if (ok && answer.length == 64) return abi.decode(answer, (address, bytes32));
     }
-
-    function _checkFrame(uint256 index, uint256 scope) internal virtual {}
 
     function _setInitialSigners(Signer[] memory list) internal {
         _checkSigners(list);
@@ -95,7 +92,7 @@ abstract contract FrameValidation is PortableAccountCore {
         require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
     }
 
-    function _requireCurrentClaims() internal virtual returns (bytes32 sigHash) {
+    function _requireCurrentClaims() internal returns (bytes32 sigHash) {
         sigHash = _sigHash();
         Signer[] storage list = _signers();
         require(list.length != 0, NoSigners());
@@ -131,7 +128,20 @@ abstract contract FrameValidation is PortableAccountCore {
         _terminalInstruction(abi.encodePacked(uint8(4), scope));
     }
 
-    function _setSelfDelegate(address delegate) internal virtual override {
+    function _isDelegated() internal view returns (bool) {
+        if (address(this).code.length != 23) return false;
+        bytes32 hash = address(this).codehash;
+        return hash == keccak256(abi.encodePacked(hex"ef0100", IMPLEMENTATION))
+            || hash == keccak256(abi.encodePacked(hex"ef0101", IMPLEMENTATION));
+    }
+
+    function _migrate(address target, bytes calldata initData) internal override {
+        if (!_isDelegated()) return super._migrate(target, initData);
+        _prepareMigration(target, initData);
+        _setSelfDelegate(target);
+    }
+
+    function _setSelfDelegate(address delegate) internal virtual {
         _terminalInstruction(abi.encodePacked(uint8(5), uint256(uint160(delegate))));
     }
 

@@ -27,7 +27,7 @@ contract BootloaderFactory {
         return _create(initial, false);
     }
 
-    /// @notice Ordinary transaction from a named relayer. Never forward a signature into an existing wallet.
+    /// @notice Deploy and install in one call. Never forward a signature into an existing wallet.
     function createAndMigrate(
         Core.Signer[] calldata initial,
         address target,
@@ -36,7 +36,7 @@ contract BootloaderFactory {
         bytes calldata signatures
     ) external returns (address account) {
         account = _create(initial, true);
-        Bootloader(payable(account)).migrateSigned(msg.sender, target, initData, deadline, signatures);
+        Bootloader(payable(account)).migrateSigned(target, initData, deadline, signatures);
     }
 
     function _create(Core.Signer[] calldata initial, bool fresh) private returns (address account) {

@@ -289,10 +289,10 @@ contract FramesTest is FrameSetup {
             _senderFrame(
                 address(account),
                 0,
-                abi.encodeCall(LeanAccount.setSigners, (factory.leanSphincsSigners(key.pkSeed, key.pkRoot)))
+                abi.encodeCall(LeanAccount.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))
             )
         );
-        _assertSigners(account, factory.leanSphincsSigners(key.pkSeed, key.pkRoot));
+        _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
 
         sigHash = _begin(address(account));
         _proveLeanSphincs(key, 0, sigHash);
@@ -348,36 +348,38 @@ contract FramesTest is FrameSetup {
 
     // ------------------------------------------------------------------ from an account of today
 
-    /// The unmodified bootloader accepts an ERC-4337 operation without executing any Frame opcode.
-    /// After activation the same address can immediately use a native Frame transaction.
-    function test_firstUserOperationInstallsDualAccountThenFramesWorkWithoutMigration() public {
+    /// A signed installation needs no Frame opcode. A separate UserOperation and a subsequent
+    /// Frame transaction both use the same address, implementation and signer list.
+    function test_relayedInstallationWorksBeforeAndAfterFrames() public {
         LeanSphincsSigner.Key memory key = _key("before Frames");
-        address sender = factory.getAddress(alice, key.pkSeed, key.pkRoot);
-        vm.deal(sender, 1 ether);
-        PackedUserOperation memory op = _op(
-            sender,
-            _initCode(alice, key.pkSeed, key.pkRoot),
-            abi.encodeCall(IPortableAccountCore.migrate, (address(frameCode), ""))
-        );
-        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        _handle(op);
+        IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
+        address sender = issuer.getAddress(initial);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 hash = bootloader.migrationHash(sender, address(frameCode), "", deadline);
+        issuer.createAndMigrate(initial, address(frameCode), "", deadline, _hybrid(aliceKey, key, hash));
         LeanAccountWith4337 account = LeanAccountWith4337(payable(sender));
         assertEq(account.implementation(), address(frameCode));
-        _assertSigners(account, _hybridSigners(alice, key));
+        _assertSigners(account, initial);
+
+        vm.deal(sender, 1 ether);
+        PackedUserOperation memory op = _pay(account, 1 wei);
+        op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
+        _handle(op);
+        assertEq(recipient.balance, 1 wei);
 
         bytes32 digest = _begin(sender);
         _proveEcdsa(aliceKey, 0, digest);
         _proveLeanSphincs(key, 0, digest);
         _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
         assertTrue(_senderFrame(recipient, 1 wei, ""));
-        assertEq(recipient.balance, 1 wei);
+        assertEq(recipient.balance, 2 wei);
         assertEq(account.implementation(), address(frameCode));
     }
 
     /// A PQ-only account can use UserOperations before Frames and later alternate between the two transports.
     function test_pqAccountUsesFramesWithoutMigrationAndKeeps4337() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        IPortableAccountCore.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         LeanAccountWith4337 account = _frameAccount(signers);
         address originalImplementation = account.implementation();
 
@@ -403,8 +405,8 @@ contract FramesTest is FrameSetup {
     function test_4337RotationChangesTheSignerRequiredByFrames() public {
         LeanSphincsSigner.Key memory original = _key("alice");
         LeanSphincsSigner.Key memory replacement = _key("alice, second key");
-        LeanAccountWith4337 account = _frameAccount(factory.leanSphincsSigners(original.pkSeed, original.pkRoot));
-        IPortableAccountCore.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        LeanAccountWith4337 account = _frameAccount(_leanSphincsSigners(original.pkSeed, original.pkRoot));
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         bytes[] memory proofs = new bytes[](1);
         proofs[0] = replacement.sign(account.setSignersHash(next), 0);
         account.proveSigners4337(next, proofs);

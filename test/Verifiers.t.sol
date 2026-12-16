@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {IPortableAccountCore} from "../src/IPortableAccountCore.sol";
 import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
@@ -244,15 +245,12 @@ contract VerifiersTest is Setup {
     /// Account creation uses storage only on the newly created proxy.
     function test_theFactoryReadsAndWritesNoStorage() public {
         LeanSphincsSigner.Key memory key = _key("alice");
+        IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
         vm.record();
-        vm.startPrank(address(entryPoint.senderCreator()));
-        factory.createAccount(alice, key.pkSeed, key.pkRoot);
-        factory.createAccount(alice, key.pkSeed, key.pkRoot);
-        vm.stopPrank();
-        factory.getAddress(alice, key.pkSeed, key.pkRoot);
-        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
-        assertEq(reads.length + writes.length, 0, "ERC-4337 factory");
-        (reads, writes) = vm.accesses(address(issuer));
+        issuer.create(initial);
+        issuer.create(initial);
+        issuer.getAddress(initial);
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(issuer));
         assertEq(reads.length + writes.length, 0, "CREATE2 issuer");
         (reads, writes) = vm.accesses(address(bootloader));
         assertEq(reads.length + writes.length, 0, "bootloader");

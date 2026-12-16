@@ -54,14 +54,6 @@ abstract contract PortableAccountCore is IPortableAccountCore {
     }
 
     function _authorizeMigration() internal virtual;
-    function _setSelfDelegate(address target) internal virtual;
-
-    function _isDelegated() internal view returns (bool) {
-        if (address(this).code.length != 23) return false;
-        bytes32 hash = address(this).codehash;
-        return hash == keccak256(abi.encodePacked(hex"ef0100", IMPLEMENTATION))
-            || hash == keccak256(abi.encodePacked(hex"ef0101", IMPLEMENTATION));
-    }
 
     /// @inheritdoc IPortableAccountCore
     function migrate(address target, bytes calldata initData) external {
@@ -71,9 +63,14 @@ abstract contract PortableAccountCore is IPortableAccountCore {
 
     /// @dev The caller must authorize the entire operation under the original signer policy.
     ///      An explicit rotation may have already installed a new list for the destination.
-    function _migrate(address target, bytes calldata initData) internal {
-        bool delegated = _isDelegated();
-        require(delegated || ERC1967Utils.getImplementation() == IMPLEMENTATION, NotPortableAccount());
+    function _migrate(address target, bytes calldata initData) internal virtual {
+        require(ERC1967Utils.getImplementation() == IMPLEMENTATION, NotPortableAccount());
+        _prepareMigration(target, initData);
+        ERC1967Utils.upgradeToAndCall(target, "");
+    }
+
+    /// @dev Check and configure the destination while the current implementation is still active.
+    function _prepareMigration(address target, bytes calldata initData) internal {
         // Reject delegation designators without loading the entire destination runtime into memory.
         uint256 prefix;
         assembly ("memory-safe") {
@@ -97,10 +94,7 @@ abstract contract PortableAccountCore is IPortableAccountCore {
             require(keccak256(abi.encode(current)) == keccak256(abi.encode(_signers())), SignersChanged());
             require(updateNonce() == nonce, UpdateNonceChanged());
         }
-        // SETSELFDELEGATE takes effect at the end of the frame. Use the same setup order for proxies.
         emit Migrated(target);
-        if (delegated) _setSelfDelegate(target);
-        else ERC1967Utils.upgradeToAndCall(target, "");
     }
 
     receive() external payable virtual {}

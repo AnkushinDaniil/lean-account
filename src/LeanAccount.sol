@@ -8,6 +8,11 @@ import {FrameValidation} from "./frame/FrameValidation.sol";
 /// @notice Frames-only account. A blank implementation can be a migration target or EOA delegate.
 ///         A standalone deployment with initial signers has fixed code.
 contract LeanAccount is FrameValidation, TokenCallbackHandler, IPortableImplementation {
+    uint256 private constant FRAMEPARAM_RESOLVED_TARGET = 0x00;
+    uint256 private constant FRAMEPARAM_STATUS = 0x05;
+
+    error UpdateFailed();
+
     constructor(Signer[] memory initialSigners, address frameHelper_) FrameValidation(frameHelper_) {
         if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
@@ -30,6 +35,17 @@ contract LeanAccount is FrameValidation, TokenCallbackHandler, IPortableImplemen
     function setSignersAndMigrate(Signer[] calldata next, address target, bytes calldata initData) external onlySelf {
         _setFrameSigners(next, _requireCurrentClaims());
         _migrate(target, initData);
+    }
+
+    /// @notice Call the implementation directly at the start of an atomic application batch.
+    ///         Skip that batch if the preceding account update failed, even after changing wallets.
+    function requireUpdateSuccess() external {
+        uint256 previous = _txParam(TXPARAM_CURRENT_FRAME_INDEX) - 1;
+        require(
+            _frameParam(previous, FRAMEPARAM_RESOLVED_TARGET) == uint160(msg.sender)
+                && _frameParam(previous, FRAMEPARAM_STATUS) == 1,
+            UpdateFailed()
+        );
     }
 
     function checkSigners(Signer[] calldata current) external view returns (bytes32) {

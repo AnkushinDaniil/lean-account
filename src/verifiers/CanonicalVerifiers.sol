@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {IVerifier} from "../IVerifier.sol";
+import {IPortableAccountCore as Core} from "../IPortableAccountCore.sol";
 
 /// @dev Zero-salt CREATE2 deployments from script/Deploy.s.sol. These are EVM contracts.
 ///      The leanSPHINCS adapter's runtime also commits to its EVM and native verifier addresses.
@@ -11,6 +12,33 @@ library CanonicalVerifiers {
     address internal constant LEAN_SPHINCS_EVM = 0x7d958f195d9198f6C7baEd30e4b440Afa33aC80e;
 
     error UnexpectedVerifierCode(address verifier);
+
+    /// @dev Optional wallet-side profiles. The issuer has no dependency on either verifier.
+    function hybridSigners(address owner, bytes18 seed, bytes18 root)
+        internal
+        view
+        returns (Core.Signer[] memory list)
+    {
+        checkEcdsa();
+        list = new Core.Signer[](2);
+        list[0] = _checked(ECDSA, abi.encodePacked(owner));
+        list[1] = _leanSphincs(seed, root);
+    }
+
+    function leanSphincsSigners(bytes18 seed, bytes18 root) internal view returns (Core.Signer[] memory list) {
+        list = new Core.Signer[](1);
+        list[0] = _leanSphincs(seed, root);
+    }
+
+    function _leanSphincs(bytes18 seed, bytes18 root) private view returns (Core.Signer memory) {
+        checkLeanSphincs();
+        return _checked(LEAN_SPHINCS, abi.encodePacked(seed, root));
+    }
+
+    function _checked(IVerifier verifier, bytes memory key) private view returns (Core.Signer memory) {
+        require(verifier.isKey(key), Core.InvalidKey(verifier, key));
+        return Core.Signer(verifier, key);
+    }
 
     function checkCode() internal view {
         checkEcdsa();

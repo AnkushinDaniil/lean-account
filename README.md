@@ -3,86 +3,128 @@
 > [!IMPORTANT]
 > **WARNING: REPO IS EXPERIMENTAL AND UNDER ACTIVE DEVELOPMENT. NOT SECURE. EXPECT BREAKING CHANGES.**
 
-A new account's address commits to an **ordered list of verifier and key pairs**. Every signer must
-approve the first wallet. The default is **one ECDSA key plus one leanSPHINCS key**. A wallet can deploy,
-install and send ETH in one ERC-4337 UserOperation with one signature from each key.
+A new address commits to an **ordered list of verifier and key pairs**. Every initial signer approves
+one wallet installation. **Anyone can deliver that authorization.** The default profile uses one ECDSA
+key and one leanSPHINCS key. Both are required. The bootloader accepts other lists too.
 
 ```text
-               Ordered initial signers (default ECDSA + leanSPHINCS)
-                                        |
-                 Factory4337     FactoryFrames     Direct relay
-                         \              |              /
-                          +----- BootloaderFactory ---+
-                                  CREATE2 issuer
-                                        |
-                 1. Bootloader at the new proxy address
-                    First use via ERC-4337, Frames or signed relay
-                                        |
-                        migrate(implementation, initData)
-                                        |
-                 2. Choose a portable implementation
+                  Initial signers + signed wallet choice
+                                    |
+              Any submitter calls BootloaderFactory
+                                    |
+               1. Bootloader at the new proxy address
+                 Verify one proof per initial signer
+                                    |
+                    migrate(implementation, initData)
+                                    |
+               2. Choose a portable implementation
 
-        LeanAccount        LeanAccountWith4337       Other compatible wallet
-        Frames only         Frames + ERC-4337         e.g. ERC-4337 only
+        LeanAccount       LeanAccountWith4337       Other compatible wallet
+        Frames only        Frames + ERC-4337         e.g. ERC-4337 only
 
-                 3. Minimal portable account core
+               3. Minimal portable account core
 
-                        migrate(implementation, initData)
+                    migrate(implementation, initData)
 
-                   One ordered list at a known location
-                   Every signer required for migration
-                   Migration retains address and signers
-                   Explicit rotation and shared update nonce
+                 One ordered list at a known location
+                 Every signer required for migration
+                 Migration retains address and signers
+                 Explicit rotation and shared update nonce
 ```
 
 ## Fresh accounts
 
-[`BootloaderFactory`](src/BootloaderFactory.sol) deploys the [`Bootloader`](src/Bootloader.sol)
-implementation once. It is the only CREATE2 issuer across all three routes. Anyone can call
-`issuer.create(initial)` to deploy an [ERC-1967](https://eips.ethereum.org/EIPS/eip-1967) proxy at the
-predicted address. The constructor writes exactly the committed signer list. Deployment alone gives
-the caller no authority to choose the wallet, rotate keys or spend funds.
+[`BootloaderFactory`](src/BootloaderFactory.sol) deploys one shared [`Bootloader`](src/Bootloader.sol).
+For each new account the factory deploys an [ERC-1967 proxy](https://eips.ethereum.org/EIPS/eip-1967)
+pointing to that bootloader. The constructor stores the initial signer list. The bootloader verifies
+the installation and hands the proxy over to the chosen wallet. Neither contract needs an EntryPoint,
+Frame instructions or a particular signature scheme.
 
-[`Factory4337`](src/factories/Factory4337.sol) and [`FactoryFrames`](src/factories/FactoryFrames.sol)
-authenticate their respective protocol callers and forward the list to the same issuer. Changing these
-adapters leaves the address recipe intact. The direct relay calls the issuer itself.
+### Authorize once, deliver through any sender
 
-The proxy initially runs the bootloader. It can only migrate to a compatible implementation.
-[`Boot4337`](src/boot/Boot4337.sol) and [`BootFrames`](src/boot/BootFrames.sol) are the first-use
-validation hooks. They let the initial keys authorize the entire migration with one signature or native
-proof each. Once migration succeeds, the destination handles all subsequent validation.
+1. Build `initial` from unique `(verifier, key)` pairs. The factory checks for deployed verifier code,
+   nonempty keys and a nonempty list. Check the actual code, key encoding and destination's
+   `checkSigners(initial)` before committing funds. The factory cannot check scheme-specific key validity.
+2. Choose a compatible wallet and sign the digest below with every initial key. Use empty `initData` for
+   either Lean wallet. A third-party wallet can define its own setup call.
+3. Give the authorization to any submitter. For a fresh address, deployment and installation succeed or
+   revert together. On success the proxy holds the same keys, `updateNonce()` is one and the installed
+   wallet handles subsequent operations.
 
-| Operation | Any ordered signer list | Default hybrid shorthand |
-| --- | --- | --- |
-| Predict via either adapter | `getAddressForSigners(initial)` | `getAddress(owner, pkSeed, pkRoot)` |
-| Deploy via either adapter | `createAccountForSigners(initial)` | `createAccount(owner, pkSeed, pkRoot)` |
+```solidity
+address account = issuer.getAddress(initial);
+bytes32 digest = issuer.bootloader().migrationHash(account, implementation, initData, deadline);
+// Each signer signs digest. Concatenate uint16 big-endian length and proof for each, in order.
+issuer.createAndMigrate(initial, implementation, initData, deadline, signatures);
+```
 
-An initial list must be nonempty and contain unique pairs of a deployed verifier and nonempty key bytes.
-The generic issuer checks the structure of the records. Check the key encoding, verifier code and
-intended transport support before funding the address. For relayed and ERC-4337 signatures,
+The EIP-712 domain uses name `Bootloader`, version `1`, the chain ID and the predicted account as
+`verifyingContract`. The type is `Migrate(address bootloader,address implementation,bytes initData,uint256 deadline)`.
+The `bootloader` field is the issuer's initial implementation. The deadline is a Unix timestamp in seconds.
 [`SignerValidation`](src/SignerValidation.sol) requires the ABI-encoded [ERC-7913](https://eips.ethereum.org/EIPS/eip-7913)
-`verify` magic value `0x024ad318`. A legacy boolean response fails. Frames requires a distinct native claim
-per signer. Check the intended destination with `checkSigners(initial)` before committing to the initial keys.
+`verify` magic value `0x024ad318` from every verifier. A legacy boolean response fails.
+
+The signature binds the wallet, setup and expiry. Anyone who sees it can submit **that exact installation**
+before expiry. Setup sees the account itself as `msg.sender`. Do not rely on `tx.origin` for authority or
+issue competing authorizations for the same unactivated account. The first successful one takes effect.
+
+**Already deployed?** Anyone can call `issuer.create(initial)` to deploy just the proxy. This grants no
+spending or installation authority. `createAndMigrate` refuses to forward signatures into an existing wallet.
+If the proxy was deployed first, verify it still runs the expected bootloader with nonce zero and the
+expected signers. Call `migrateSigned(implementation, initData, deadline, signatures)` directly on that proxy
+with the same proofs. If it already runs the intended wallet, check the installed state before proceeding.
+
+### Who submits and who pays?
+
+| Delivery | Sender | Gas payment |
+| --- | --- | --- |
+| Ordinary transaction | An existing EOA calls the factory | The EOA |
+| [ERC-4337](https://eips.ethereum.org/EIPS/eip-4337) | An existing account executes the factory call in its UserOperation | That account or its paymaster reimburses the bundler |
+| [Draft Frames](https://eips.ethereum.org/EIPS/eip-8141) | An existing account calls the factory in a `SENDER` frame | The approved payer |
+
+Alice can use another account she controls or ask a sponsor. The unactivated proxy cannot validate a
+UserOperation, approve Frames or pay directly from its balance. There is no reimbursement or first-payment
+feature in the bootloader. The outer sender authorizes its own transaction separately. In the 4337 path,
+installation runs during **execution** of that sender's operation. Check the operation result and installed
+code even if the bundle succeeded. Alice's own first UserOperation can still use nonce zero.
+
+The [relay tests](test/AccountBootloader.t.sol) encode a hybrid installation inside an ECDSA-only sender's
+UserOperation in 7,072 bytes, or 7,136 with the test paymaster. A second leanSPHINCS proof for the outer
+sender would exceed the [ERC-7562](https://eips.ethereum.org/EIPS/eip-7562#limitations) 8,192-byte limit.
+These measurements do not establish public bundler acceptance.
+
+### Could a prefunded account send its own first Frame transaction?
+
+That is a separate design goal. The [draft deployment sequence](https://eips.ethereum.org/EIPS/eip-8141#example-1b-simple-account-deployment)
+allows deployment before the new account approves execution and payment. This bootloader has no
+`verifyFrame`. Moving `createAndMigrate` into that deployment frame would still require the installed
+wallet's transaction proofs, and the signed deadline check uses `TIMESTAMP`, which the
+[draft public mempool rules](https://eips.ethereum.org/EIPS/eip-8141#mempool) restrict during validation.
+
+The [prefunded hybrid test](test/GenericBootloader.t.sol) records eight nonzero slots and 141 runtime bytes
+for deployment alone. Under [draft EIP-8037](https://eips.ethereum.org/EIPS/eip-8037#specification) that is
+`(8 × 64 + 141) × 1,530 = 999,090` state gas, above the draft 500,000 validation limit. The relay path
+deploys during execution. A future native design could commit to the initial keys in the CREATE2 salt,
+verify the supplied list and native claims at the sender address, then store the full list after payment
+approval. This would change the address recipe and would need testing against both validation gas limits.
 
 ### Default credential and address
 
-[`FactoryAdapter.hybridSigners(owner, pkSeed, pkRoot)`](src/factories/FactoryAdapter.sol) produces this list in order.
-[`CanonicalVerifiers.sol`](src/verifiers/CanonicalVerifiers.sol) pins each address and runtime code hash,
-including the underlying leanSPHINCS EVM verifier. Both transport adapters check the code hashes and
-key encoding of any canonical entries. For a direct relay, use the same checks before signing.
-Custom lists can work without those deployments.
+[`CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot)`](src/verifiers/CanonicalVerifiers.sol)
+builds the list below. `leanSphincsSigners(pkSeed, pkRoot)` builds the PQ-only list. These optional Solidity
+library helpers check the key encodings and pinned verifier runtime hashes, including the underlying
+leanSPHINCS EVM verifier. Clients constructing the list themselves should make the same checks.
 
 | Signer | EVM verifier address | Key bytes | Frames proof verifier |
 | --- | --- | --- | --- |
 | [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0x4389599630CbCE4f4Dc08D5C7a750F8ce663DEdb` | 20-byte nonzero address | `0x81a1` |
 | [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0xc4f039FEF2b4cc8Efc258f15e9B1A83FecB5C6fd` | `bytes18 pkSeed` followed by `bytes18 pkRoot`, with a nonzero root | `0x81a3` |
 
-The shorthand and the equivalent full list produce the same address across all three routes using
-this [CREATE2](https://eips.ethereum.org/EIPS/eip-1014) recipe.
+The [CREATE2](https://eips.ethereum.org/EIPS/eip-1014) address depends on the initial list and deployment recipe.
 
 ```solidity
 Bootloader bootloader = issuer.bootloader();
-IPortableAccountCore.Signer[] memory initial = factory4337.hybridSigners(owner, pkSeed, pkRoot);
+IPortableAccountCore.Signer[] memory initial = CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot);
 bytes memory init = abi.encodeCall(bootloader.initializeBootloader, (initial));
 bytes32 hash = keccak256(abi.encodePacked(
     type(ERC1967Proxy).creationCode, abi.encode(address(bootloader), init)
@@ -92,153 +134,16 @@ address account = Create2.computeAddress(bytes32(0), hash, address(issuer));
 
 **What must match across chains?** Deploy the same verifiers and `BootloaderFactory` through the same
 deterministic deployer with the same salt. Pin the build, including compiler settings, metadata and dependencies.
-The address commits to the verifier addresses, key encodings and order. This release changes the issuer,
-bootloader and verifier addresses. Keep the original recipe for previously derived addresses, including
-undeployed ones. Existing signer records still point to the old verifiers. Wallets using boolean verifiers
-must transition to compatible ERC-7913 records before relying on this release's signature validation.
+The address commits to the verifier addresses, key encodings and order. Removing the transport hooks changes
+the factory and bootloader deployment addresses. The canonical verifier addresses remain unchanged. Keep
+the original recipe for previously derived addresses, including undeployed ones. Wallets using boolean
+verifiers must transition to ERC-7913 records before relying on this release's signature validation.
 The chain ID, wallet choice, setup data, payer and transport are absent from the creation inputs.
 
 **What stays local?** Each chain has its own code, signers and nonces. Rotating keys on L1 leaves the original
 keys in control of first use on untouched chains. Keep track of the initial public keys for address discovery
 and of the original signing authority for future deployments. Check the actual implementation and signer list on
 each chain before using the address. Deploying a new bootloader cannot recover an account whose keys are lost.
-
-### First use through ERC-4337
-
-This path works before Frames. The bootloader pins EntryPoint v0.9 at
-`0x433709009B8330FDa32311DF1C2AFA402eD8D009` and expects its standard `SenderCreator`. A chain can deploy
-the bootloader without that EntryPoint. Using ERC-4337 requires the trusted deployment at that address.
-
-For a **mandatory installation**, put the migration in the signed validation update. Put only the
-optional application in `op.callData`. The current signers authorize both together. The factory deploys
-the proxy, the bootloader installs the wallet during validation, and EntryPoint calls the installed wallet
-during execution.
-
-```solidity
-op.sender = factory4337.getAddress(owner, pkSeed, pkRoot);
-op.initCode = abi.encodePacked(
-    address(factory4337), abi.encodeCall(factory4337.createAccount, (owner, pkSeed, pkRoot))
-);
-op.callData = abi.encodeCall(BaseAccount.execute, (recipient, amount, bytes(""))); // or "" for install only
-
-// Set nonce, gas, fees and any paymaster data before computing the hash.
-bytes memory update = abi.encodePacked(implementation); // address, exactly 20 bytes
-bytes32 digest = bootloader.validationUpdateHash(
-    op.sender, 0, factory4337.hybridSigners(owner, pkSeed, pkRoot), entryPoint.getUserOpHash(op), update
-);
-// Each current signer signs digest. Pack their signatures in order with two-byte lengths.
-op.signature = abi.encodePacked(bytes4("BL01"), uint32(update.length), update, signatures);
-```
-
-**Check the account state as well as the receipt.** If the payment fails but the bundle succeeds, the
-wallet stays installed and `updateNonce()` is 1. Retry just the payment at the next EntryPoint nonce.
-If a mandatory update fails, validation rejects the operation. A revert of the entire bundle also
-rolls back deployment and updates. If someone already deployed the proxy, verify its implementation
-and signers, omit `initCode` and sign the resulting operation.
-
-| First hybrid UserOperation, no paymaster | `abi.encode(op).length` |
-| --- | ---: |
-| [Lean dual wallet](test/AccountBootloader.t.sol), compact creation | 6,336 bytes |
-| Lean dual wallet, compact creation and first ETH payment | 6,496 bytes |
-| [Lean dual wallet](test/GenericBootloader.t.sol), full signer list | 6,656 bytes |
-
-Each case uses one 5,646-byte leanSPHINCS signature and one 65-byte ECDSA signature. Deployment,
-verification and migration share the verification gas budget. Simulate the complete operation, including
-any sponsor data, against [ERC-7562](https://eips.ethereum.org/EIPS/eip-7562#limitations). The local tests
-use limits up to 499,999 verification gas and check the 8,192-byte size limit. Public relay remains untested.
-
-#### Validation updates on ERC-4337
-
-[`Validation4337`](src/Validation4337.sol) is shared by the bootloader and `LeanAccountWith4337`.
-For a mandatory update, `op.signature` starts with the four ASCII bytes `BL01`, then the four-byte big-endian
-update length, the update bytes and the usual length-prefixed signatures. The bootloader accepts only installation.
-The installed wallet also accepts explicit rotation, including [staged proofs](#erc-4337).
-
-| Mandatory change | Update bytes |
-| --- | --- |
-| Migrate | `bytes20(target)` |
-| Rotate | `bytes.concat(bytes20(0), abi.encode(next, proofs))` |
-| Rotate and migrate | `bytes.concat(bytes20(target), abi.encode(next, proofs))` |
-
-The source implementation's `validationUpdateHash` uses EIP-712 domain `LeanAccount`, version `1`,
-the chain ID and the account address. The type is
-`ValidationUpdate(bytes4 version,bytes32 state,bytes32 userOpHash,bytes execution)`.
-Use `BL01` for `version`, `keccak256(abi.encode(sourceImplementation, updateNonce, currentSigners))`
-for `state` and the full update bytes for `execution`. The EntryPoint's `userOpHash` covers the application
-and remains the receipt identifier. It excludes `op.signature`. Paymasters that restrict updates must
-also inspect and bind the update bytes.
-
-A migration checks the destination against the resulting signers. With empty `callData`, any compatible
-portable destination can be installed, including a Frames-only wallet. A follow-up application requires
-the destination to accept the EntryPoint and selector via `supportsExecution4337`. The dual wallet accepts
-`execute` and `executeBatch`. A transient flag blocks later validation updates for the same account once
-a call is pending in the bundle. This prevents a second update from redirecting the first call.
-Third-party wallets accepting the handoff must work immediately with the shared signers and reject
-later validation updates while the account's transient slot `keccak256("leanaccount.storage.PendingExecution")`
-is set. The selector check alone cannot guarantee either property.
-
-Validation updates never run arbitrary `initData`. For custom setup that must succeed together with
-migration, sign the ordinary `userOpHash` with `migrate(target, initData)` as `callData`. That explicit
-execution-time route keeps the old implementation on setup failure. Delegated EOAs also use the
-execution-time migration route because `SETSELFDELEGATE` takes effect at the end of the outer transaction.
-
-### First use through Frames
-
-The [EIP-8141](https://eips.ethereum.org/EIPS/eip-8141) model supports this sequence. The predicted address
-is the transaction sender.
-
-```text
-PROOF    ECDSA claim over the transaction signing hash
-PROOF    leanSPHINCS claim over the same hash
-DEFAULT  factoryFrames.createAccount(owner, pkSeed, pkRoot) if undeployed
-VERIFY   account.verifyFrame() approving execution and payment
-SENDER   account.migrate(implementation, initData) with zero value
-```
-
-For sponsored use, the account approves execution only and a second `VERIFY` frame approves payment.
-The bootloader requires a single zero-value migration to self after approval. To include a payment
-or another application call, append a zero-value guard and the call as one atomic batch.
-
-```text
-SENDER   account.migrate(implementation, initData)        flags 0
-SENDER   issuer.bootloader().requireUpdateSuccess()      flags 4 ┐ atomic
-SENDER   application call                               flags 0 ┘ batch
-```
-
-Under [draft EIP-8141](https://eips.ethereum.org/EIPS/eip-8141#behavior), public `VERIFY` is static.
-The update runs in its own frame. The guard calls the bootloader implementation directly and checks
-the preceding frame targeted the sender and succeeded. A failed update makes the guard revert, skipping
-the application. An application revert leaves a successful update intact. Both steps use the same signed
-transaction. Installed wallets can use this guard after `setSigners`, `migrate` or `setSignersAndMigrate`.
-Keep the update outside the guard's atomic batch.
-
-**Draft relay limit.** The [public validation prefix](https://eips.ethereum.org/EIPS/eip-8141#mempool) has
-a 500,000 state-gas budget. In the current build a typical new proxy writes eight nonzero storage slots
-and deposits 141 bytes of code. Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037#specification)
-that alone costs `(8 × 64 + 141) × 1,530 = 999,090` state gas. For public relay, an existing account can
-first pay for a `DEFAULT` call to `factoryFrames.createAccount` **after its own payment approval**. The new account
-then omits deployment from its first transaction. The [Frames tests](test/frame/Bootloader.t.sol) model
-both sequences. Actual execution gas, proof costs and relay acceptance still need client testing.
-
-### First use through a signed relay
-
-A designated relayer can use a normal transaction. This route needs neither EntryPoint nor native Frames.
-Choose a wallet with a working execution path on the chain. For example, the relay can prepare a dual wallet
-before the user has funds to pay for their own transactions.
-
-```solidity
-address account = issuer.getAddress(initial);
-bytes32 digest = issuer.bootloader().migrationHash(account, relayer, implementation, initData, deadline);
-// Each initial signer signs digest. The named relayer submits the length-prefixed proofs in list order.
-issuer.createAndMigrate(initial, implementation, initData, deadline, signatures);
-```
-
-The EIP-712 domain uses `Bootloader`, version `1`, the chain ID and predicted proxy as `verifyingContract`.
-The type is `Migrate(address bootloader,address relayer,address implementation,bytes initData,uint256 deadline)`.
-The `bootloader` field is the issuer's initial implementation. The deadline is a Unix timestamp in seconds.
-Failure rolls back creation. If the proxy already exists and still points at the bootloader, the named
-relayer can submit the same `migrateSigned(relayer, implementation, initData, deadline, signatures)` directly
-there. The issuer refuses to forward a signed setup to an existing account.
 
 ## Wallets and portability
 
@@ -255,12 +160,14 @@ There is no threshold recovery or ERC-1271 message validation.
 
 [`PortableAccountCore`](src/PortableAccountCore.sol) implements the common migration procedure.
 
-1. The current signers authorize the [validation update](#validation-updates-on-erc-4337), an explicit
-   execution-time `migrate` call, or a `SENDER` self-call for Frames.
+1. All current signers authorize installation. Later they can authorize a
+   [validation update](#validation-updates-on-erc-4337), an explicit execution-time `migrate` call,
+   or a `SENDER` self-call for Frames.
 2. The destination implementation must accept the live list through `IPortableImplementation.checkSigners`
    and return `SIGNER_STORAGE`. Our implementations perform this check only when called directly.
 3. If supplied, `initData` runs by delegatecall into the new code **before** switching. It sees the account's
-   storage and the original caller (EntryPoint for a UserOperation or the account for Frames and the relay).
+   storage and the caller of `migrate` (the account for installation or a self-call, the EntryPoint
+   for a direct migration UserOperation).
    A revert or change to the signer list or update nonce during setup rolls back migration. Wallets should
    reserve separate storage namespaces for their settings and protect setup functions against later calls.
 4. A proxy updates its ERC-1967 implementation slot. A delegated EOA requests `SETSELFDELEGATE`. Its new code
@@ -310,12 +217,12 @@ be used directly. There is no separate arbitrary installation path.
 
 | User | Starting point | Active wallet | Code changes |
 | --- | --- | --- | --- |
-| Alice | Fresh bootloader proxy via ERC-4337 | `LeanAccountWith4337` | `migrate` by ERC-4337 or Frames |
+| Alice | Fresh proxy with a relayed installation | `LeanAccountWith4337` | `migrate` by ERC-4337 or Frames |
 | Bob | Existing EOA via Frames default code | `LeanAccount` | `migrate` by Frames with EIP-7851 |
 | Carter | Existing EOA via Frames or sponsored EIP-7702 | `LeanAccountWith4337` | `migrate` by ERC-4337 or Frames with EIP-7851 |
 | Dan | Standalone deployment with constructor signers | `LeanAccount` | Fixed code, signer rotation by Frames |
 
-A fresh Frames-only wallet can now also use the **bootloader proxy**. It can migrate again through Frames.
+A fresh Frames-only wallet can also use the **bootloader proxy**. It can migrate again through Frames.
 Dan's standalone version takes a nonempty signer list and the helper address in its constructor and keeps
 fixed code. A blank `LeanAccount` deployment is a migration or EOA delegation target.
 
@@ -380,6 +287,43 @@ account, chain and ordered list. There are two ways to provide the proofs.
   Alice can drop ECDSA this way by proposing only her existing leanSPHINCS signer. This reduces the
   size of the UserOperation at the cost of a separate proof-registration transaction.
 
+### Validation updates on ERC-4337
+
+An installed [`LeanAccountWith4337`](src/LeanAccountWith4337.sol) can use
+[`Validation4337`](src/Validation4337.sol) to commit an update before executing a separate application
+call. If that call fails, the update persists as long as the outer transaction succeeds.
+
+For a mandatory update, `op.signature` starts with the four ASCII bytes `BL01`, then the four-byte big-endian
+update length, the update bytes and the usual length-prefixed signatures.
+
+| Mandatory change | Update bytes |
+| --- | --- |
+| Migrate | `bytes20(target)` |
+| Rotate | `bytes.concat(bytes20(0), abi.encode(next, proofs))` |
+| Rotate and migrate | `bytes.concat(bytes20(target), abi.encode(next, proofs))` |
+
+The source implementation's `validationUpdateHash` uses EIP-712 domain `LeanAccount`, version `1`,
+the chain ID and the account address. The type is
+`ValidationUpdate(bytes4 version,bytes32 state,bytes32 userOpHash,bytes execution)`.
+Use `BL01` for `version`, `keccak256(abi.encode(sourceImplementation, updateNonce, currentSigners))`
+for `state` and the full update bytes for `execution`. The EntryPoint's `userOpHash` covers the application
+and remains the receipt identifier. It excludes `op.signature`. Paymasters that restrict updates must
+also inspect and bind the update bytes.
+
+A migration checks the destination against the resulting signers. With empty `callData`, any compatible
+portable destination can be installed, including a Frames-only wallet. A follow-up application requires
+the destination to accept the EntryPoint and selector via `supportsExecution4337`. The dual wallet accepts
+`execute` and `executeBatch`. A transient flag blocks later validation updates for the same account once
+a call is pending in the bundle. This prevents a second update from redirecting the first call.
+Third-party wallets accepting the handoff must work immediately with the shared signers and reject
+later validation updates while the account's transient slot `keccak256("leanaccount.storage.PendingExecution")`
+is set. The selector check alone cannot guarantee either property.
+
+Validation updates never run arbitrary `initData`. For custom setup that must succeed together with
+migration, sign the ordinary `userOpHash` with `migrate(target, initData)` as `callData`. That explicit
+execution-time route keeps the old implementation on setup failure. Delegated EOAs also use the
+execution-time migration route because `SETSELFDELEGATE` takes effect at the end of the outer transaction.
+
 ### Frames
 
 A `PROOF` frame proves a `(verifier, key, message)` claim. For an operation, its zero message selects the
@@ -395,6 +339,12 @@ verifier at `0x81a3`.
 
 To rotate through Frames, supply claims from every current and proposed signer, then call `setSigners(next)` in
 a `SENDER` frame targeting the account itself.
+
+For a mandatory update, place `setSigners`, `migrate` or `setSignersAndMigrate` in its own `SENDER` frame.
+To run an application only after a successful update, start the next atomic batch with a call to
+`requireUpdateSuccess()` on the **source Lean implementation**. This stays callable even after migration.
+The guard checks that the preceding frame targeted the sender and succeeded. An application revert leaves
+the earlier update intact. See [the modeled update sequences](test/frame/Updates.t.sol).
 
 ## Build and test
 
@@ -414,12 +364,12 @@ only and derives different keys from upstream for the same seed.
 
 [`test/LeanAccount.t.sol`](test/LeanAccount.t.sol) runs the ERC-4337 path against an actual EntryPoint v0.9 in
 Foundry. It covers execution and signer replacement, including staged rotation within the UserOperation
-size limit. [`test/AccountBootloader.t.sol`](test/AccountBootloader.t.sol) covers deterministic creation, first
-migration, sponsorship, incompatible destinations and payment retries. [Validation update tests](test/Validation4337.t.sol)
+size limit. [`test/AccountBootloader.t.sol`](test/AccountBootloader.t.sol) covers relayed hybrid installation,
+sponsorship and a separate first UserOperation. [Validation update tests](test/Validation4337.t.sol)
 cover stale authority, mixed bundles, rollback of invalid updates and continued control by the new keys
 after a failed application.
-[`test/GenericBootloader.t.sol`](test/GenericBootloader.t.sol) covers the generic hybrid encoding, PQ-only
-creation, an ERC-7913 P-256 verifier, typed relay signatures and rollback.
+[`test/GenericBootloader.t.sol`](test/GenericBootloader.t.sol) covers deterministic creation, PQ-only
+installation, an ERC-7913 P-256 verifier, typed relay signatures, destination checks and rollback.
 [ERC-4337](test/Updates.t.sol) and [Frames](test/frame/Updates.t.sol) update tests cover atomic rotation,
 nonce continuity and migration failure for proxies and delegated EOAs.
 
@@ -452,18 +402,17 @@ forge script script/Deploy.s.sol --rpc-url "$RPC_URL" --broadcast --slow --priva
 salt. It checks all three addresses and code hashes, including on reruns. To deploy only these dependencies,
 add `--sig "deployVerifiers()"` to the command above.
 
-The full script then deploys or reuses `BootloaderFactory` (which creates `Bootloader`), `Factory4337`,
-`FactoryFrames`, a blank `LeanAccount` and, if code exists at the canonical EntryPoint address,
-`LeanAccountWith4337`. Both targets use the bootloader's helper. Check the
-deployer and EntryPoint code on each network. The script does not authenticate those deployments.
+The full script deploys or reuses `BootloaderFactory` (which creates `Bootloader`), the Frame helper,
+a blank `LeanAccount` and, if code exists at the canonical EntryPoint address, `LeanAccountWith4337`.
+Check the deployer and EntryPoint code on each network. The script does not authenticate those deployments.
 
-[`DeployFrames.s.sol`](script/DeployFrames.s.sol) is an alternative for a Frames delegation target without
-deploying the bootloader. It deploys its own deterministic helper, so the resulting `LeanAccount` address
-differs from the one above. Supply signer adapters separately for EOA initialization.
+[`DeployFrames.s.sol`](script/DeployFrames.s.sol) deploys the same helper and blank `LeanAccount` without
+deploying the bootloader. Supply signer adapters separately for EOA initialization.
 
 [`script/e2e.py`](script/e2e.py) uses throwaway account keys and a funded `PRIVATE_KEY`. Set `RPC_URL`,
-`FACTORY_4337` and `IMPLEMENTATION` (the dual wallet). It deploys and migrates, sends a hybrid payment, stages
-a rotation to leanSPHINCS alone and sends a PQ-only payment. It submits directly to `handleOps` by default
+`BOOTLOADER_FACTORY` and `IMPLEMENTATION` (the dual wallet). The funded key submits the signed installation,
+then funds the new account. Separate UserOperations make a hybrid payment, rotate to leanSPHINCS alone
+after staging the proof, and make a PQ-only payment. The script submits directly to `handleOps` by default
 and can try `BUNDLER_URL` first. It sends real transactions and stores test keys in `script/.e2e.json` or
 `E2E_STATE`. Use a disposable environment.
 

@@ -7,14 +7,13 @@ import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {Deploy} from "../../script/Deploy.s.sol";
+import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
 import {Bootloader} from "../../src/Bootloader.sol";
 import {BootloaderFactory} from "../../src/BootloaderFactory.sol";
-import {Factory4337} from "../../src/factories/Factory4337.sol";
-import {FactoryFrames} from "../../src/factories/FactoryFrames.sol";
+import {CanonicalVerifiers} from "../../src/verifiers/CanonicalVerifiers.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
 import {FrameCode} from "../../src/frame/FrameCode.sol";
@@ -50,8 +49,6 @@ abstract contract Setup is Test {
     LeanAccountWith4337 implementation;
     BootloaderFactory issuer;
     Bootloader bootloader;
-    Factory4337 factory;
-    FactoryFrames framesFactory;
     Counter counter;
 
     address bundler = makeAddr("bundler");
@@ -66,17 +63,14 @@ abstract contract Setup is Test {
         new Deploy().deployVerifiers();
         issuer = new BootloaderFactory();
         bootloader = issuer.bootloader();
-        factory = new Factory4337(issuer);
-        framesFactory = new FactoryFrames(issuer);
-        address canonical = address(bootloader.entryPoint());
-        vm.setNonce(canonical, 1);
-        deployCodeTo("EntryPoint.sol:EntryPoint", canonical);
-        entryPoint = EntryPoint(payable(canonical));
+        vm.setNonce(ENTRY_POINT_V09, 1);
+        deployCodeTo("EntryPoint.sol:EntryPoint", ENTRY_POINT_V09);
+        entryPoint = EntryPoint(payable(ENTRY_POINT_V09));
         leanSphincsProof = address(0x81a3);
         vm.etch(leanSphincsProof, _deploy(FrameCode.LEAN_SPHINCS_PROOF).code);
-        frameHelper = bootloader.frameHelper();
-        ecdsaVerifier = factory.ecdsaVerifier();
-        leanSphincsVerifier = factory.leanSphincsVerifier();
+        frameHelper = _deploy(FrameCode.FRAME_HELPER);
+        ecdsaVerifier = CanonicalVerifiers.ECDSA;
+        leanSphincsVerifier = CanonicalVerifiers.LEAN_SPHINCS;
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
         implementation = new LeanAccountWith4337(entryPoint, frameHelper);
         counter = new Counter();
@@ -136,7 +130,15 @@ abstract contract Setup is Test {
         view
         returns (IPortableAccountCore.Signer[] memory)
     {
-        return factory.hybridSigners(owner, key.pkSeed, key.pkRoot);
+        return CanonicalVerifiers.hybridSigners(owner, key.pkSeed, key.pkRoot);
+    }
+
+    function _leanSphincsSigners(bytes18 seed, bytes18 root)
+        internal
+        view
+        returns (IPortableAccountCore.Signer[] memory)
+    {
+        return CanonicalVerifiers.leanSphincsSigners(seed, root);
     }
 
     function _create(IPortableAccountCore.Signer[] memory signers) internal returns (LeanAccountWith4337 account) {
@@ -156,10 +158,6 @@ abstract contract Setup is Test {
     /// Alice's default account: her ECDSA key, then `key`.
     function _aliceAccount(LeanSphincsSigner.Key memory key) internal returns (LeanAccountWith4337) {
         return _create(_hybridSigners(alice, key));
-    }
-
-    function _initCode(address owner, bytes18 seed, bytes18 root) internal view returns (bytes memory) {
-        return abi.encodePacked(address(factory), abi.encodeCall(factory.createAccount, (owner, seed, root)));
     }
 
     function _signer(IVerifier verifier, bytes memory key) internal pure returns (IPortableAccountCore.Signer memory) {

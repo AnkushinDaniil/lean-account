@@ -50,43 +50,39 @@ contract Validation4337Test is Setup {
             ',"verifyingContract":"',
             vm.toString(sender),
             '"},"message":{"version":"0x424c3031","state":"',
-            vm.toString(keccak256(abi.encode(address(bootloader), uint256(0), initial))),
+            vm.toString(keccak256(abi.encode(address(implementation), uint256(1), initial))),
             '","userOpHash":"',
             vm.toString(hash),
             '","execution":"',
             vm.toString(update),
             '"}}'
         );
-        assertEq(bootloader.validationUpdateHash(sender, 0, initial, hash, update), vm.eip712HashTypedData(typedData));
+        assertEq(
+            implementation.validationUpdateHash(sender, 1, initial, hash, update), vm.eip712HashTypedData(typedData)
+        );
     }
 
-    function test_predeployedBootloaderAcceptsOnlyInstallationAndProtectsPendingPayment() public {
+    function test_secondMigrationCannotRedirectPendingPayment() public {
         Core.Signer[] memory initial = _list(alice);
-        address sender = issuer.create(initial);
-        LeanAccountWith4337 account = LeanAccountWith4337(payable(sender));
-        vm.deal(sender, 2 ether);
+        LeanAccountWith4337 account = _create(initial);
+        LeanAccountWith4337 target = new LeanAccountWith4337(entryPoint, frameHelper);
         PackedUserOperation[] memory ops = new PackedUserOperation[](2);
         ops[0] = _pay(account, 1 ether);
-        bytes memory install = abi.encodePacked(address(implementation));
-        _sign(ops[0], bytes.concat(install, abi.encode(initial, new bytes[](0))));
-        _expectRejection(0, abi.encodeWithSelector(Validation4337.InvalidUpdate.selector));
-        _handle(ops[0]);
-
-        _sign(ops[0], install);
-        ops[1] = _op(sender, "", "");
+        _sign(ops[0], abi.encodePacked(address(target)));
+        ops[1] = _op(address(account), "", "");
         ops[1].nonce = 1;
+        bytes memory update = abi.encodePacked(address(implementation));
         bytes32 digest =
-            implementation.validationUpdateHash(sender, 1, initial, entryPoint.getUserOpHash(ops[1]), install);
-        ops[1].signature = _updateSignature(install, _pack(_ecdsa(aliceKey, digest)));
+            target.validationUpdateHash(address(account), 1, initial, entryPoint.getUserOpHash(ops[1]), update);
+        ops[1].signature = _updateSignature(update, _pack(_ecdsa(aliceKey, digest)));
         _expectRejection(1, abi.encodeWithSelector(Validation4337.PendingExecution.selector));
         vm.prank(bundler, bundler);
         entryPoint.handleOps(ops, beneficiary);
-        // The rejected bundle unwound even the first operation's successful validation.
-        assertEq(account.implementation(), address(bootloader));
+        assertEq(account.implementation(), address(implementation));
         assertEq(account.updateNonce(), 0);
         assertEq(recipient.balance, 0);
         _handle(ops[0]);
-        assertEq(account.implementation(), address(implementation));
+        assertEq(account.implementation(), address(target));
         assertEq(recipient.balance, 1 ether);
     }
 
@@ -95,7 +91,7 @@ contract Validation4337Test is Setup {
         LeanAccountWith4337 account = _aliceAccount(original);
         LeanAccountWith4337 target = new LeanAccountWith4337(entryPoint, frameHelper);
         LeanSphincsSigner.Key memory replacement = _key("after");
-        Core.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        Core.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         bytes[] memory proofs = new bytes[](1);
         proofs[0] = replacement.sign(account.setSignersHash(next), 0);
         account.proveSigners4337(next, proofs);
@@ -204,7 +200,8 @@ contract Validation4337Test is Setup {
         bytes memory update = abi.encodePacked(address(implementation));
         bytes32 wrongNonce = account.validationUpdateHash(op.sender, 1, _list(alice), hash, update);
         bytes32 wrongList = account.validationUpdateHash(op.sender, 0, _list(recipient), hash, update);
-        bytes32 wrongSource = bootloader.validationUpdateHash(op.sender, 0, _list(alice), hash, update);
+        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
+        bytes32 wrongSource = other.validationUpdateHash(op.sender, 0, _list(alice), hash, update);
         bytes32[4] memory invalid = [wrongNonce, wrongList, wrongSource, hash];
         for (uint256 i; i < invalid.length; ++i) {
             op.signature = _updateSignature(update, _pack(_ecdsa(aliceKey, invalid[i])));
