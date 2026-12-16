@@ -5,87 +5,61 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {IVerifier} from "../../src/IVerifier.sol";
+import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
-import {FrameModel} from "./FrameModel.sol";
+import {LeanAccountHarness} from "./FrameModel.sol";
 import {AcceptsEverything, ThirdScheme} from "./Frames.t.sol";
 import {FrameSetup} from "./FrameSetup.sol";
 
-/// @notice The account's real storage and validation logic with modeled Frames instructions.
-contract LeanFrameOnlyAccountHarness is LeanFrameOnlyAccount {
-    FrameModel immutable MODEL;
-
-    constructor(Signer[] memory initialSigners, address frameHelper_, FrameModel model)
-        LeanFrameOnlyAccount(initialSigners, frameHelper_)
-    {
-        MODEL = model;
-    }
-
-    function _sigHash() internal view override returns (bytes32) {
-        return MODEL.sigHash();
-    }
-
-    function _hasClaim(address verifier, bytes32 key, bytes32 message) internal view override returns (bool) {
-        return MODEL.hasClaim(verifier, key, message);
-    }
-
-    function _allowedScope() internal view override returns (uint256) {
-        return MODEL.allowedScope();
-    }
-
-    function _approve(uint256 scope) internal override {
-        MODEL.approve(scope);
-    }
-
-    function _setSelfDelegate(address delegate) internal override {
-        MODEL.setSelfDelegate(delegate);
-    }
-}
-
-/// Test Frames-only accounts and same-address handoff to the ERC-4337 extension. The model copies runtime
-/// code to an EOA to stand in for native delegation. It does not execute or enforce the raw delegation marker.
+/// Test Frames-only accounts and same-address handoff to the ERC-4337 extension. Prague's 7702
+/// designation stands in for the ECDSA-disabled delegation that a Frames client would install.
 contract FrameOnlyTest is FrameSetup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
-    LeanFrameOnlyAccountHarness onlyCode;
-    LeanFrameOnlyAccount account;
+    LeanAccountHarness onlyCode;
+    LeanAccount account;
 
     function setUp() public override {
         super.setUp();
-        onlyCode = new LeanFrameOnlyAccountHarness(new LeanFrameOnlyAccount.Signer[](0), frameHelper, model);
-        account = LeanFrameOnlyAccount(payable(alice));
+        onlyCode = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model);
+        account = LeanAccount(payable(alice));
         vm.deal(alice, 10 ether);
     }
 
     // ------------------------------------------------------------------ helpers
 
     /// Model default-code approval and delegation, then run the real initializer as the sender.
-    function _installDelegate(address sender, address delegate, LeanFrameOnlyAccount.Signer[] memory signers) internal {
+    function _installDelegate(uint256 senderKey, address delegate, IPortableAccountCore.Signer[] memory signers)
+        internal
+    {
+        address sender = vm.addr(senderKey);
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
         vm.prank(sender);
         model.approve(APPROVE_EXECUTION_AND_PAYMENT);
-        vm.etch(sender, delegate.code);
-        assertTrue(_senderFrame(sender, 0, abi.encodeCall(LeanFrameOnlyAccount.initialize, (signers))));
+        vm.signAndAttachDelegation(delegate, senderKey);
+        assertTrue(_senderFrame(sender, 0, abi.encodeCall(LeanAccountBase.initialize, (signers))));
     }
 
     /// The transaction by which an EOA becomes this account: both claims, the approval of the default code, the
     /// set-delegate operation, then `initialize` in a SENDER frame.
     function _migrate(LeanSphincsSigner.Key memory key)
         internal
-        returns (LeanFrameOnlyAccount.Signer[] memory signers)
+        returns (IPortableAccountCore.Signer[] memory signers)
     {
         signers = _hybridSigners(alice, key);
         _proved(true, key);
-        _installDelegate(alice, address(onlyCode), signers);
+        _installDelegate(aliceKey, address(onlyCode), signers);
     }
 
     // ------------------------------------------------------------------ an EOA becomes the account
 
     function test_anEoaBecomesTheAccountInOneTransaction() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _migrate(key);
+        IPortableAccountCore.Signer[] memory signers = _migrate(key);
         _assertSigners(account, signers);
 
         // a transaction afterwards: both claims, the VERIFY frame, a payment
@@ -97,13 +71,13 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_initialize_emitsTheSigners() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         _proved(true, key);
         _delegate(address(onlyCode));
         vm.expectEmit(alice);
-        emit LeanFrameOnlyAccount.SignerAdded(ecdsaVerifier, aliceBytes);
+        emit IPortableAccountCore.SignerAdded(ecdsaVerifier, aliceBytes);
         vm.expectEmit(alice);
-        emit LeanFrameOnlyAccount.SignerAdded(leanSphincsVerifier, _publicKey(key));
+        emit IPortableAccountCore.SignerAdded(leanSphincsVerifier, _publicKey(key));
         vm.prank(alice);
         account.initialize(signers);
     }
@@ -111,9 +85,9 @@ contract FrameOnlyTest is FrameSetup {
     /// An account without ECDSA from the start: one leanSphincs signer.
     function test_anAccountOfOneLeanSphincsSigner() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         _proved(true, key);
-        _installDelegate(alice, address(onlyCode), signers);
+        _installDelegate(aliceKey, address(onlyCode), signers);
 
         _proved(false, key);
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
@@ -121,21 +95,20 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_bobBootstrapsAndRotatesUsingFrames() public {
         (address bob, uint256 bobEcdsaKey) = makeAddrAndKey("bob");
-        LeanFrameOnlyAccount bobAccount = LeanFrameOnlyAccount(payable(bob));
+        LeanAccount bobAccount = LeanAccount(payable(bob));
         LeanSphincsSigner.Key memory original = _key("bob original");
         LeanSphincsSigner.Key memory replacement = _key("bob replacement");
-        LeanFrameOnlyAccount.Signer[] memory initial = factory.leanSphincsSigners(original.pkSeed, original.pkRoot);
-        LeanFrameOnlyAccount.Signer[] memory updated =
-            factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(original.pkSeed, original.pkRoot);
+        IPortableAccountCore.Signer[] memory updated = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
         assertEq(bob.code.length, 0);
         vm.deal(bob, 10 ether);
 
         bytes32 digest = _begin(bob);
         _proveEcdsa(bobEcdsaKey, 0, digest);
         _proveLeanSphincs(original, 0, digest);
-        _installDelegate(bob, address(onlyCode), initial);
+        _installDelegate(bobEcdsaKey, address(onlyCode), initial);
 
-        bytes memory rotate = abi.encodeCall(LeanFrameOnlyAccount.setSigners, (updated));
+        bytes memory rotate = abi.encodeCall(LeanAccountBase.setSigners, (updated));
         digest = _begin(bob);
         _proveLeanSphincs(original, 0, digest);
         _verify(bob, APPROVE_EXECUTION_AND_PAYMENT);
@@ -162,18 +135,17 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_danDeploysAStandaloneFramesAccountAndSpends() public {
         LeanSphincsSigner.Key memory key = _key("dan");
-        LeanFrameOnlyAccount.Signer[] memory initial = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes32 salt = keccak256("dan");
-        bytes32 initCodeHash = keccak256(
-            abi.encodePacked(type(LeanFrameOnlyAccountHarness).creationCode, abi.encode(initial, frameHelper, model))
-        );
+        bytes32 initCodeHash =
+            keccak256(abi.encodePacked(type(LeanAccountHarness).creationCode, abi.encode(initial, frameHelper, model)));
         address dan = vm.computeCreate2Address(salt, initCodeHash, address(this));
         assertEq(dan.code.length, 0);
         vm.deal(dan, 10 ether);
 
         _proveLeanSphincs(key, 0, _begin(dan));
         // Model the DEFAULT deploy frame with a CREATE2 by this test contract acting as the deployer.
-        LeanFrameOnlyAccount danAccount = new LeanFrameOnlyAccountHarness{salt: salt}(initial, frameHelper, model);
+        LeanAccount danAccount = new LeanAccountHarness{salt: salt}(initial, frameHelper, model);
         assertEq(address(danAccount), dan);
         _assertSigners(danAccount, initial);
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
@@ -185,9 +157,9 @@ contract FrameOnlyTest is FrameSetup {
     function test_danRotatesSignersWithoutRedelegating() public {
         LeanSphincsSigner.Key memory original = _key("dan");
         LeanSphincsSigner.Key memory replacement = _key("dan replacement");
-        LeanFrameOnlyAccount.Signer[] memory initial = factory.leanSphincsSigners(original.pkSeed, original.pkRoot);
-        LeanFrameOnlyAccount.Signer[] memory next = factory.leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
-        LeanFrameOnlyAccount danAccount = new LeanFrameOnlyAccountHarness(initial, frameHelper, model);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(original.pkSeed, original.pkRoot);
+        IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
+        LeanAccount danAccount = new LeanAccountHarness(initial, frameHelper, model);
         address dan = address(danAccount);
         bytes32 codeHash = dan.codehash;
         model.setRefuseDelegation(true); // A deployed contract cannot use SETSELFDELEGATE.
@@ -196,7 +168,7 @@ contract FrameOnlyTest is FrameSetup {
         _proveLeanSphincs(original, 0, digest);
         _proveLeanSphincs(replacement, 0, digest);
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
-        assertTrue(_senderFrame(dan, 0, abi.encodeCall(LeanFrameOnlyAccount.setSigners, (next))));
+        assertTrue(_senderFrame(dan, 0, abi.encodeCall(LeanAccountBase.setSigners, (next))));
         assertEq(dan.codehash, codeHash);
         _assertSigners(danAccount, next);
 
@@ -204,28 +176,34 @@ contract FrameOnlyTest is FrameSetup {
         _verifyReverts(dan, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, leanSphincsProof, keccak256(next[0].key)));
         _proveLeanSphincs(replacement, 0, _begin(dan));
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
+        // A direct deployment can rotate signers but cannot replace its own code.
+        vm.prank(dan);
+        vm.expectRevert(IPortableAccountCore.NotPortableAccount.selector);
+        danAccount.migrate(address(frameCode), "");
+        assertEq(model.pendingDelegate(dan), address(0));
+        _assertSigners(danAccount, next);
     }
 
     function test_constructorRequiresThePinnedFrameHelper() public {
-        LeanFrameOnlyAccount.Signer[] memory noSigners = new LeanFrameOnlyAccount.Signer[](0);
-        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
-        new LeanFrameOnlyAccount(noSigners, recipient);
-        vm.expectRevert(LeanFrameOnlyAccount.FrameInstructionFailed.selector);
-        new LeanFrameOnlyAccount(noSigners, address(counter));
+        IPortableAccountCore.Signer[] memory noSigners = new IPortableAccountCore.Signer[](0);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
+        new LeanAccount(noSigners, recipient);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
+        new LeanAccount(noSigners, address(counter));
     }
 
     function test_carterBootstrapsTheDualAccountAndSpendsThroughBothTransports() public {
         (address carter, uint256 carterEcdsaKey) = makeAddrAndKey("carter");
-        LeanAccount carterAccount = LeanAccount(payable(carter));
+        LeanAccountWith4337 carterAccount = LeanAccountWith4337(payable(carter));
         LeanSphincsSigner.Key memory key = _key("carter");
-        LeanFrameOnlyAccount.Signer[] memory initial = factory.leanSphincsSigners(key.pkSeed, key.pkRoot);
+        IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         assertEq(carter.code.length, 0);
         vm.deal(carter, 10 ether);
 
         bytes32 digest = _begin(carter);
         _proveEcdsa(carterEcdsaKey, 0, digest);
         _proveLeanSphincs(key, 0, digest);
-        _installDelegate(carter, address(frameCode), initial);
+        _installDelegate(carterEcdsaKey, address(frameCode), initial);
         _assertSigners(carterAccount, initial);
 
         PackedUserOperation memory op = _pay(carterAccount, 1 ether);
@@ -247,7 +225,7 @@ contract FrameOnlyTest is FrameSetup {
         address proofVerifier = address(new AcceptsEverything());
         ThirdScheme third = new ThirdScheme(proofVerifier);
         bytes32 thirdKey = keccak256("a key");
-        LeanFrameOnlyAccount.Signer[] memory signers = new LeanFrameOnlyAccount.Signer[](2);
+        IPortableAccountCore.Signer[] memory signers = new IPortableAccountCore.Signer[](2);
         signers[0] = _signer(ecdsaVerifier, aliceBytes);
         signers[1] = _signer(third, abi.encodePacked(thirdKey));
         _delegate(address(onlyCode));
@@ -275,13 +253,13 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_initialize_isByTheAccountAlone() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         _proved(true, key);
         _delegate(address(onlyCode));
         address[3] memory callers = [address(this), address(entryPoint), FRAME_ENTRY_POINT];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
-            vm.expectRevert(LeanFrameOnlyAccount.NotSelf.selector);
+            vm.expectRevert(IPortableAccountCore.NotSelf.selector);
             account.initialize(signers);
         }
         assertEq(account.signers().length, 0);
@@ -289,9 +267,9 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_initialize_isOnce() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _migrate(key);
+        IPortableAccountCore.Signer[] memory signers = _migrate(key);
         vm.prank(alice);
-        vm.expectRevert(LeanFrameOnlyAccount.AlreadyInitialized.selector);
+        vm.expectRevert(IPortableAccountCore.AlreadyInitialized.selector);
         account.initialize(signers);
     }
 
@@ -299,7 +277,7 @@ contract FrameOnlyTest is FrameSetup {
     function test_initialize_needsTheClaimOfEverySigner() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         bytes memory publicKey = _publicKey(key);
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         _delegate(address(onlyCode));
 
         // the ECDSA claim alone
@@ -331,14 +309,14 @@ contract FrameOnlyTest is FrameSetup {
 
         // none
         vm.prank(alice);
-        vm.expectRevert(LeanFrameOnlyAccount.NoSigners.selector);
-        account.initialize(new LeanFrameOnlyAccount.Signer[](0));
+        vm.expectRevert(IPortableAccountCore.NoSigners.selector);
+        account.initialize(new IPortableAccountCore.Signer[](0));
 
         // an ECDSA key that is not 20 bytes
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         signers[0].key = abi.encodePacked(alice, uint8(0));
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidKey.selector, ecdsaVerifier, signers[0].key));
+        vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidKey.selector, ecdsaVerifier, signers[0].key));
         account.initialize(signers);
 
         // the same signer twice
@@ -346,7 +324,7 @@ contract FrameOnlyTest is FrameSetup {
         signers[1] = signers[0];
         vm.prank(alice);
         vm.expectRevert(
-            abi.encodeWithSelector(LeanFrameOnlyAccount.DuplicateSigner.selector, ecdsaVerifier, aliceBytes)
+            abi.encodeWithSelector(IPortableAccountCore.DuplicateSigner.selector, ecdsaVerifier, aliceBytes)
         );
         account.initialize(signers);
 
@@ -355,7 +333,7 @@ contract FrameOnlyTest is FrameSetup {
         signers[1].verifier = IVerifier(address(counter));
         vm.prank(alice);
         vm.expectRevert(
-            abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidKey.selector, signers[1].verifier, signers[1].key)
+            abi.encodeWithSelector(IPortableAccountCore.InvalidKey.selector, signers[1].verifier, signers[1].key)
         );
         account.initialize(signers);
 
@@ -363,7 +341,7 @@ contract FrameOnlyTest is FrameSetup {
         ThirdScheme third = new ThirdScheme(address(new AcceptsEverything()));
         signers[1] = _signer(third, abi.encode(bytes32(0)));
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidKey.selector, third, signers[1].key));
+        vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidKey.selector, third, signers[1].key));
         account.initialize(signers);
 
         assertEq(account.signers().length, 0);
@@ -388,10 +366,10 @@ contract FrameOnlyTest is FrameSetup {
         _migrate(key);
         _proved(true, key);
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
-        vm.expectRevert(LeanFrameOnlyAccount.NotFrameEntryPoint.selector);
+        vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
         account.verifyFrame();
         vm.prank(alice);
-        vm.expectRevert(LeanFrameOnlyAccount.NotFrameEntryPoint.selector);
+        vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
         account.verifyFrame();
     }
 
@@ -399,22 +377,22 @@ contract FrameOnlyTest is FrameSetup {
         LeanSphincsSigner.Key memory key = _key("alice");
         _delegate(address(onlyCode));
         _proved(true, key);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, LeanFrameOnlyAccount.NoSigners.selector);
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, IPortableAccountCore.NoSigners.selector);
 
         _migrate(key);
         _proved(true, key);
-        _verifyReverts(alice, 0, LeanFrameOnlyAccount.NothingToApprove.selector);
+        _verifyReverts(alice, 0, LeanAccountBase.NothingToApprove.selector);
     }
 
     // ------------------------------------------------------------------ shared signer storage
 
     /// Either implementation reads the same signers after a change of delegation.
-    function test_theSignersOfLeanAccountAreFoundHere() public {
+    function test_theSignersOfLeanAccountWith4337AreFoundHere() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _hybridSigners(alice, key);
+        IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         _delegate(address(frameCode));
         vm.prank(alice, alice);
-        LeanAccount(payable(alice)).initialize4337(signers);
+        LeanAccountWith4337(payable(alice)).initialize4337(signers);
 
         _delegate(address(onlyCode));
         _assertSigners(account, signers);
@@ -423,15 +401,15 @@ contract FrameOnlyTest is FrameSetup {
     }
 
     /// The account preserves its signers and Frame validation after switching to the combined implementation.
-    function test_theAccountLeavesForLeanAccount() public {
+    function test_theAccountLeavesForLeanAccountWith4337() public {
         LeanSphincsSigner.Key memory key = _key("alice");
-        LeanFrameOnlyAccount.Signer[] memory signers = _migrate(key);
+        IPortableAccountCore.Signer[] memory signers = _migrate(key);
 
         _proved(true, key);
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
         vm.expectEmit(alice);
-        emit LeanFrameOnlyAccount.SelfDelegated(address(frameCode));
-        assertTrue(_senderFrame(alice, 0, abi.encodeCall(LeanFrameOnlyAccount.setSelfDelegate, (address(frameCode)))));
+        emit IPortableAccountCore.Migrated(address(frameCode));
+        assertTrue(_senderFrame(alice, 0, abi.encodeCall(IPortableAccountCore.migrate, (address(frameCode), ""))));
         assertEq(model.pendingDelegate(alice), address(frameCode));
 
         // what the protocol does when the frame ends
@@ -441,35 +419,35 @@ contract FrameOnlyTest is FrameSetup {
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
     }
 
-    // ------------------------------------------------------------------ what setSelfDelegate refuses
+    // ------------------------------------------------------------------ what migrate refuses
 
-    function test_setSelfDelegate_refuses() public {
+    function test_migrate_refuses() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         _migrate(key);
         _proved(true, key);
 
         // anyone but the account
-        vm.expectRevert(LeanFrameOnlyAccount.NotSelf.selector);
-        account.setSelfDelegate(address(frameCode));
+        vm.expectRevert(IPortableAccountCore.NotSelf.selector);
+        account.migrate(address(frameCode), "");
 
         // an address without code
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidDelegate.selector, recipient));
-        account.setSelfDelegate(recipient);
+        vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidImplementation.selector, recipient));
+        account.migrate(recipient, "");
 
         // a delegation
         address delegated = makeAddr("delegated");
         vm.etch(delegated, abi.encodePacked(hex"ef0100", address(frameCode)));
         vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(LeanFrameOnlyAccount.InvalidDelegate.selector, delegated));
-        account.setSelfDelegate(delegated);
+        vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidImplementation.selector, delegated));
+        account.migrate(delegated, "");
 
         // a transaction that does not prove every claim
         bytes32 sigHash = _begin(alice);
         _proveEcdsa(aliceKey, 0, sigHash);
         vm.prank(alice);
         vm.expectRevert(_missing(1, leanSphincsProof, keccak256(_publicKey(key))));
-        account.setSelfDelegate(address(frameCode));
+        account.migrate(address(frameCode), "");
 
         assertEq(model.pendingDelegate(alice), address(0));
     }
@@ -483,8 +461,8 @@ contract FrameOnlyTest is FrameSetup {
         bytes4[5] memory selectors = [
             BaseAccount.validateUserOp.selector,
             BaseAccount.execute.selector,
-            LeanAccount.initialize4337.selector,
-            LeanAccount.setSigners4337.selector,
+            LeanAccountWith4337.initialize4337.selector,
+            LeanAccountWith4337.setSigners4337.selector,
             UUPSUpgradeable.upgradeToAndCall.selector
         ];
         for (uint256 i = 0; i < selectors.length; i++) {

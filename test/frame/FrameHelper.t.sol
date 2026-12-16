@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {FrameCode} from "../../src/frame/FrameCode.sol";
+import {FrameCode} from "../../src/libraries/FrameCode.sol";
 
 /// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the
 /// runtime the accounts will reach by DELEGATECALL is executed here by an interpreter of the few instructions they

@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {IVerifier} from "../../src/IVerifier.sol";
+import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
+import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {LeanFrameOnlyAccount} from "../../src/frame/LeanFrameOnlyAccount.sol";
-import {LeanAccountFactory} from "../../src/LeanAccountFactory.sol";
-import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
-import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
-import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
-import {FrameCode} from "../../src/frame/FrameCode.sol";
+import {UniversalAccountFactory} from "../../src/UniversalAccountFactory.sol";
+import {DefaultVerifiers} from "../../src/libraries/DefaultVerifiers.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {ILeanSphincs} from "../../src/interfaces/ILeanSphincs.sol";
+import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {FrameCode} from "../../src/libraries/FrameCode.sol";
 import {LeanSphincsSigner} from "./LeanSphincsSigner.sol";
 
 contract Counter {
@@ -44,8 +47,9 @@ abstract contract Setup is Test {
     address internal frameHelper;
     IVerifier leanSphincsVerifier;
     IVerifier ecdsaVerifier;
-    LeanAccount implementation;
-    LeanAccountFactory factory;
+    LeanAccountWith4337 implementation;
+    UniversalAccountFactory factory;
+    LeanAccount initialImplementation;
     Counter counter;
 
     address bundler = makeAddr("bundler");
@@ -57,14 +61,19 @@ abstract contract Setup is Test {
     uint256 aliceKey;
 
     function setUp() public virtual {
-        entryPoint = new EntryPoint();
-        leanSphincs = ILeanSphincs(address(new LeanSphincs()));
-        leanSphincsProof = _deploy(FrameCode.LEAN_SPHINCS_PROOF);
+        new Deploy().deployVerifiers();
         frameHelper = _deploy(FrameCode.FRAME_HELPER);
-        leanSphincsVerifier = new LeanSphincsVerifier(leanSphincs, leanSphincsProof);
-        ecdsaVerifier = new EcdsaVerifier();
-        implementation = new LeanAccount(entryPoint, frameHelper);
-        factory = new LeanAccountFactory(implementation, ecdsaVerifier, leanSphincsVerifier);
+        factory = new UniversalAccountFactory(frameHelper);
+        initialImplementation = factory.initialImplementation();
+        vm.setNonce(ENTRY_POINT_V09, 1);
+        deployCodeTo("EntryPoint.sol:EntryPoint", ENTRY_POINT_V09);
+        entryPoint = EntryPoint(payable(ENTRY_POINT_V09));
+        leanSphincsProof = address(0x81a3);
+        vm.etch(leanSphincsProof, _deploy(FrameCode.LEAN_SPHINCS_PROOF).code);
+        ecdsaVerifier = DefaultVerifiers.ECDSA;
+        leanSphincsVerifier = DefaultVerifiers.LEAN_SPHINCS;
+        leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
+        implementation = new LeanAccountWith4337(entryPoint, frameHelper);
         counter = new Counter();
         (alice, aliceKey) = makeAddrAndKey("alice");
     }
@@ -120,31 +129,44 @@ abstract contract Setup is Test {
     function _hybridSigners(address owner, LeanSphincsSigner.Key memory key)
         internal
         view
-        returns (LeanFrameOnlyAccount.Signer[] memory)
+        returns (IPortableAccountCore.Signer[] memory)
     {
-        return factory.hybridSigners(owner, key.pkSeed, key.pkRoot);
+        return DefaultVerifiers.hybridSigners(owner, key.pkSeed, key.pkRoot);
     }
 
-    function _create(LeanFrameOnlyAccount.Signer[] memory signers) internal returns (LeanAccount account) {
-        account = factory.createAccount(signers);
+    function _leanSphincsSigners(bytes18 seed, bytes18 root)
+        internal
+        view
+        returns (IPortableAccountCore.Signer[] memory)
+    {
+        return DefaultVerifiers.leanSphincsSigners(seed, root);
+    }
+
+    function _create(IPortableAccountCore.Signer[] memory signers) internal returns (LeanAccountWith4337 account) {
+        return _createAs(signers, address(implementation));
+    }
+
+    /// A live account fixture, independent of the factory deployment path.
+    function _createAs(IPortableAccountCore.Signer[] memory signers, address target)
+        internal
+        returns (LeanAccountWith4337 account)
+    {
+        bytes memory init = abi.encodeCall(LeanAccountWith4337.initialize4337, (signers));
+        account = LeanAccountWith4337(payable(address(new ERC1967Proxy(target, init))));
         vm.deal(address(account), 10 ether);
     }
 
     /// Alice's default account: her ECDSA key, then `key`.
-    function _aliceAccount(LeanSphincsSigner.Key memory key) internal returns (LeanAccount) {
+    function _aliceAccount(LeanSphincsSigner.Key memory key) internal returns (LeanAccountWith4337) {
         return _create(_hybridSigners(alice, key));
     }
 
-    function _initCode(LeanFrameOnlyAccount.Signer[] memory signers) internal view returns (bytes memory) {
-        return abi.encodePacked(address(factory), abi.encodeCall(factory.createAccount, (signers)));
+    function _signer(IVerifier verifier, bytes memory key) internal pure returns (IPortableAccountCore.Signer memory) {
+        return IPortableAccountCore.Signer({verifier: verifier, key: key});
     }
 
-    function _signer(IVerifier verifier, bytes memory key) internal pure returns (LeanFrameOnlyAccount.Signer memory) {
-        return LeanFrameOnlyAccount.Signer({verifier: verifier, key: key});
-    }
-
-    function _assertSigners(LeanFrameOnlyAccount account, LeanFrameOnlyAccount.Signer[] memory expected) internal view {
-        LeanFrameOnlyAccount.Signer[] memory signers = account.signers();
+    function _assertSigners(IPortableAccountCore account, IPortableAccountCore.Signer[] memory expected) internal view {
+        IPortableAccountCore.Signer[] memory signers = account.signers();
         assertEq(signers.length, expected.length, "the number of signers");
         for (uint256 i = 0; i < expected.length; i++) {
             assertEq(address(signers[i].verifier), address(expected[i].verifier), "a verifier");
@@ -172,12 +194,40 @@ abstract contract Setup is Test {
     }
 
     /// A user operation by which the account calls itself.
-    function _selfOp(LeanAccount account, bytes memory call) internal view returns (PackedUserOperation memory) {
+    function _selfOp(LeanAccountWith4337 account, bytes memory call)
+        internal
+        view
+        returns (PackedUserOperation memory)
+    {
         return _op(address(account), "", abi.encodeCall(BaseAccount.execute, (address(account), 0, call)));
     }
 
-    function _pay(LeanAccount account, uint256 amount) internal view returns (PackedUserOperation memory) {
+    function _pay(LeanAccountWith4337 account, uint256 amount) internal view returns (PackedUserOperation memory) {
         return _op(address(account), "", abi.encodeCall(BaseAccount.execute, (recipient, amount, "")));
+    }
+
+    function _updateSignature(bytes memory update, bytes memory signatures) internal pure returns (bytes memory) {
+        return abi.encodePacked(bytes4("BL01"), uint32(update.length), update, signatures);
+    }
+
+    /// Check the operation result separately from the outer bundle's success.
+    function _handleFailedExecution(PackedUserOperation memory op) internal {
+        bytes32 hash = entryPoint.getUserOpHash(op);
+        vm.recordLogs();
+        _handle(op);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory item = logs[i];
+            if (
+                item.emitter == address(entryPoint) && item.topics[0] == IEntryPoint.UserOperationEvent.selector
+                    && item.topics[1] == hash
+            ) {
+                (, bool success,,) = abi.decode(item.data, (uint256, bool, uint256, uint256));
+                assertFalse(success);
+                return;
+            }
+        }
+        fail("missing UserOperationEvent");
     }
 
     function _handle(PackedUserOperation memory op) internal {
@@ -212,7 +262,7 @@ abstract contract Setup is Test {
 
     /// validateUserOp as the EntryPoint calls it, on a user operation that has only a sender and a signature:
     /// the account reads nothing else of it.
-    function _validate(LeanAccount account, bytes32 userOpHash, bytes memory signature)
+    function _validate(LeanAccountWith4337 account, bytes32 userOpHash, bytes memory signature)
         internal
         returns (uint256 validationData)
     {

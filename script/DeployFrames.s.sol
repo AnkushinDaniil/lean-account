@@ -2,23 +2,26 @@
 pragma solidity ^0.8.28;
 
 import {console} from "forge-std/console.sol";
-import {FrameCode} from "../src/frame/FrameCode.sol";
-import {LeanFrameOnlyAccount} from "../src/frame/LeanFrameOnlyAccount.sol";
+import {FrameCode} from "../src/libraries/FrameCode.sol";
+import {UniversalAccountFactory} from "../src/UniversalAccountFactory.sol";
 import {DeterministicDeploy} from "./DeterministicDeploy.sol";
 
-/// Deploys or reuses the shared Frame helper and the blank Frames-only implementation for EOA delegation.
-/// A standalone account instead takes a nonempty signer list and the deployed helper in its constructor.
-contract DeployFrames is DeterministicDeploy {
-    function run() external returns (address frameAccount) {
+abstract contract FrameDeployment is DeterministicDeploy {
+    function _deployFrames() internal returns (address factory, address account, address frameHelper) {
         vm.startBroadcast();
-        address frameHelper = _create2(FrameCode.FRAME_HELPER);
-        frameAccount = _create2(
-            abi.encodePacked(
-                type(LeanFrameOnlyAccount).creationCode, abi.encode(new LeanFrameOnlyAccount.Signer[](0), frameHelper)
-            )
-        );
+        frameHelper = _create2(FrameCode.FRAME_HELPER);
+        factory = _create2(abi.encodePacked(type(UniversalAccountFactory).creationCode, abi.encode(frameHelper)));
         vm.stopBroadcast();
-        console.log("FrameHelper", frameHelper);
-        console.log("LeanFrameOnlyAccount", frameAccount);
+        account = address(UniversalAccountFactory(factory).initialImplementation());
+        console.log("FrameHelper            ", frameHelper);
+        console.log("UniversalAccountFactory", factory);
+        console.log("LeanAccount            ", account);
+    }
+}
+
+/// Deploys or reuses the Frame helper and factory. Its LeanAccount also serves as the EOA delegation target.
+contract DeployFrames is FrameDeployment {
+    function run() external returns (address account) {
+        (, account,) = _deployFrames();
     }
 }

@@ -4,7 +4,7 @@
     yul/FrameHelper.yul         the instructions of EIP-8141, which Solidity cannot emit (written by hand)
     yul/LeanSphincsProof.yul    leanSphincs as the verifier of a PROOF frame (written by this script)
 
-and src/frame/FrameCode.sol, with their creation code for deployment and the helper's runtime for comparison.
+and src/libraries/FrameCode.sol, with their creation code for deployment and the helper's runtime for comparison.
 
 A PROOF frame calls its verifier in the pure context of EIP-8141, on `key || msg || proof`: the verifier may call
 no other contract, and it rejects a proof by reverting (what it returns is not read). Upstream's verifier,
@@ -18,7 +18,7 @@ and no contract can ask it. LeanSphincsProof is the same code: the assembly of t
 The copy is made from the file whose SHA-256 is pinned below, and fails on any other. The tests compare the two
 verifiers on the same signatures (test/frame/LeanSphincsProof.t.sol).
 
-    python3 script/yul.py            writes yul/LeanSphincsProof.yul and src/frame/FrameCode.sol
+    python3 script/yul.py            writes yul/LeanSphincsProof.yul and src/libraries/FrameCode.sol
     python3 script/yul.py --check    fails if either is not what this script writes
 
 SOLC: the compiler (default: solc 0.8.33 as svm installs it).
@@ -36,6 +36,7 @@ SOLC = os.environ.get("SOLC", os.path.expanduser("~/.local/share/svm/0.8.33/solc
 SOLC_VERSION = "0.8.33"
 EVM_VERSION = "cancun"
 OPTIMIZER_RUNS = 1000000
+FRAME_CODE = "src/libraries/FrameCode.sol"
 
 UPSTREAM = "lib/lean-sphincs/evm/src/LeanSphincs.sol"
 UPSTREAM_SHA256 = "14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0"
@@ -165,17 +166,16 @@ def main():
     else:
         with open(path, "w") as f:
             f.write(files["yul/LeanSphincsProof.yul"])
-    files["src/frame/FrameCode.sol"] = frame_code(compile_yul("yul/FrameHelper.yul"),
-                                                  compile_yul("yul/LeanSphincsProof.yul"))
-    path = os.path.join(ROOT, "src/frame/FrameCode.sol")
+    code = frame_code(compile_yul("yul/FrameHelper.yul"), compile_yul("yul/LeanSphincsProof.yul"))
+    path = os.path.join(ROOT, FRAME_CODE)
     if check:
-        if open(path).read() != files["src/frame/FrameCode.sol"]:
-            sys.exit("src/frame/FrameCode.sol is stale: run python3 script/yul.py")
-        print("yul/LeanSphincsProof.yul, src/frame/FrameCode.sol: up to date")
+        if open(path).read() != code:
+            sys.exit(f"{FRAME_CODE} is stale: run python3 script/yul.py")
+        print(f"yul/LeanSphincsProof.yul, {FRAME_CODE}: up to date")
         return
     with open(path, "w") as f:
-        f.write(files["src/frame/FrameCode.sol"])
-    print("wrote yul/LeanSphincsProof.yul and src/frame/FrameCode.sol")
+        f.write(code)
+    print(f"wrote yul/LeanSphincsProof.yul and {FRAME_CODE}")
 
 
 if __name__ == "__main__":

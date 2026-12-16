@@ -2,8 +2,8 @@
 pragma solidity ^0.8.28;
 
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import {IVerifier} from "../IVerifier.sol";
-import {IFrameVerifier} from "../frame/IFrameVerifier.sol";
+import {IVerifier} from "../interfaces/IVerifier.sol";
+import {IFrameVerifier} from "../interfaces/IFrameVerifier.sol";
 
 /// @title EcdsaVerifier
 /// @notice The key is a 20-byte Ethereum address. ERC-4337 uses `r || s || v` with v = 27 or 28
@@ -17,11 +17,12 @@ contract EcdsaVerifier is IVerifier, IFrameVerifier {
         return key.length == 20 && bytes20(key) != 0;
     }
 
-    function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external pure returns (bool) {
-        if (key.length != 20) return false;
+    function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external pure returns (bytes4) {
+        if (!isKey(key)) return 0xffffffff;
         (address recovered, ECDSA.RecoverError err,) = ECDSA.tryRecoverCalldata(hash, signature);
-        // forge-lint: disable-next-line(unsafe-typecast): the key is 20 bytes
-        return err == ECDSA.RecoverError.NoError && recovered == address(bytes20(key));
+        // forge-lint: disable-next-line(unsafe-typecast): isKey checks that the key is 20 bytes
+        if (err != ECDSA.RecoverError.NoError || recovered != address(bytes20(key))) return 0xffffffff;
+        return this.verify.selector;
     }
 
     function frameClaim(bytes calldata key) external pure returns (address, bytes32) {
