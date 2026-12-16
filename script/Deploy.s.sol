@@ -4,14 +4,14 @@ pragma solidity ^0.8.28;
 import {console} from "forge-std/console.sol";
 import {LeanSphincs} from "lean-sphincs/LeanSphincs.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {CanonicalVerifiers} from "../src/verifiers/CanonicalVerifiers.sol";
+import {DefaultVerifiers} from "../src/libraries/DefaultVerifiers.sol";
 import {EcdsaVerifier} from "../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {FrameDeployment} from "./DeployFrames.s.sol";
 
 address constant ENTRY_POINT_V09 = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
 
-/// Deploys the canonical verifiers, UniversalAccountFactory and its LeanAccount.
+/// Deploys the default verifiers, UniversalAccountFactory and its LeanAccount.
 /// Also deploys LeanAccountWith4337 when EntryPoint v0.9 is present.
 /// Reruns reuse existing deployments. No Frame instructions are needed.
 ///
@@ -25,10 +25,10 @@ contract Deploy is FrameDeployment {
         address adapter =
             _create2(abi.encodePacked(type(LeanSphincsVerifier).creationCode, abi.encode(sphincs, address(0x81a3))));
         vm.stopBroadcast();
-        require(ecdsa == address(CanonicalVerifiers.ECDSA), "unexpected EcdsaVerifier address");
-        require(sphincs == CanonicalVerifiers.LEAN_SPHINCS_EVM, "unexpected LeanSphincs address");
-        require(adapter == address(CanonicalVerifiers.LEAN_SPHINCS), "unexpected LeanSphincsVerifier address");
-        CanonicalVerifiers.checkCode();
+        require(ecdsa == address(DefaultVerifiers.ECDSA), "unexpected EcdsaVerifier address");
+        require(sphincs == DefaultVerifiers.LEAN_SPHINCS_EVM, "unexpected LeanSphincs address");
+        require(adapter == address(DefaultVerifiers.LEAN_SPHINCS), "unexpected LeanSphincsVerifier address");
+        DefaultVerifiers.checkCode();
     }
 
     function run() external returns (address factory, address account, address accountWith4337) {
@@ -44,9 +44,9 @@ contract Deploy is FrameDeployment {
         }
 
         console.log("EntryPoint         ", ENTRY_POINT_V09);
-        console.log("LeanSphincs        ", CanonicalVerifiers.LEAN_SPHINCS_EVM);
-        console.log("LeanSphincsVerifier", address(CanonicalVerifiers.LEAN_SPHINCS));
-        console.log("EcdsaVerifier      ", address(CanonicalVerifiers.ECDSA));
+        console.log("LeanSphincs        ", DefaultVerifiers.LEAN_SPHINCS_EVM);
+        console.log("LeanSphincsVerifier", address(DefaultVerifiers.LEAN_SPHINCS));
+        console.log("EcdsaVerifier      ", address(DefaultVerifiers.ECDSA));
         if (accountWith4337 == address(0)) console.log("Skipped LeanAccountWith4337: no EntryPoint v0.9");
         else console.log("LeanAccountWith4337", accountWith4337);
     }

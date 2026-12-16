@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {LeanAccount} from "./LeanAccount.sol";
-import {IPortableAccountCore as Core} from "./IPortableAccountCore.sol";
+import {IPortableAccountCore as Core} from "./interfaces/IPortableAccountCore.sol";
 
 /// @notice Creates portable accounts at the same address on chains with matching deployments.
 /// @dev Every proxy starts on LeanAccount. The ordered signer list determines the salt.

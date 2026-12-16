@@ -8,15 +8,16 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
-import {IVerifier} from "../../src/IVerifier.sol";
+import {IVerifier} from "../../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
-import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {UniversalAccountFactory} from "../../src/UniversalAccountFactory.sol";
-import {CanonicalVerifiers} from "../../src/verifiers/CanonicalVerifiers.sol";
+import {DefaultVerifiers} from "../../src/libraries/DefaultVerifiers.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import {ILeanSphincs, LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
-import {FrameCode} from "../../src/frame/FrameCode.sol";
+import {ILeanSphincs} from "../../src/interfaces/ILeanSphincs.sol";
+import {LeanSphincsVerifier} from "../../src/verifiers/LeanSphincsVerifier.sol";
+import {FrameCode} from "../../src/libraries/FrameCode.sol";
 import {LeanSphincsSigner} from "./LeanSphincsSigner.sol";
 
 contract Counter {
@@ -69,8 +70,8 @@ abstract contract Setup is Test {
         entryPoint = EntryPoint(payable(ENTRY_POINT_V09));
         leanSphincsProof = address(0x81a3);
         vm.etch(leanSphincsProof, _deploy(FrameCode.LEAN_SPHINCS_PROOF).code);
-        ecdsaVerifier = CanonicalVerifiers.ECDSA;
-        leanSphincsVerifier = CanonicalVerifiers.LEAN_SPHINCS;
+        ecdsaVerifier = DefaultVerifiers.ECDSA;
+        leanSphincsVerifier = DefaultVerifiers.LEAN_SPHINCS;
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
         implementation = new LeanAccountWith4337(entryPoint, frameHelper);
         counter = new Counter();
@@ -130,7 +131,7 @@ abstract contract Setup is Test {
         view
         returns (IPortableAccountCore.Signer[] memory)
     {
-        return CanonicalVerifiers.hybridSigners(owner, key.pkSeed, key.pkRoot);
+        return DefaultVerifiers.hybridSigners(owner, key.pkSeed, key.pkRoot);
     }
 
     function _leanSphincsSigners(bytes18 seed, bytes18 root)
@@ -138,7 +139,7 @@ abstract contract Setup is Test {
         view
         returns (IPortableAccountCore.Signer[] memory)
     {
-        return CanonicalVerifiers.leanSphincsSigners(seed, root);
+        return DefaultVerifiers.leanSphincsSigners(seed, root);
     }
 
     function _create(IPortableAccountCore.Signer[] memory signers) internal returns (LeanAccountWith4337 account) {

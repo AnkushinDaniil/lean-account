@@ -2,14 +2,15 @@
 pragma solidity ^0.8.28;
 
 import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
-import {IPortableImplementation, SIGNER_STORAGE} from "../IPortableAccountCore.sol";
-import {IVerifier} from "../IVerifier.sol";
-import {PortableAccountCore} from "../PortableAccountCore.sol";
-import {FrameCode} from "./FrameCode.sol";
-import {IFrameVerifier} from "./IFrameVerifier.sol";
+import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
+import {SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
+import {IVerifier} from "./interfaces/IVerifier.sol";
+import {PortableAccountCore} from "./PortableAccountCore.sol";
+import {FrameCode} from "./libraries/FrameCode.sol";
+import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
 
 /// Shared Frames validation, signer rotation, delegated EOA setup and migration.
-abstract contract FrameValidation is PortableAccountCore, IPortableImplementation, TokenCallbackHandler {
+abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, TokenCallbackHandler {
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
     uint256 private constant TXPARAM_SIG_HASH = 0x08;
     uint256 private constant TXPARAM_CURRENT_FRAME_INDEX = 0x0a;

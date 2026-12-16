@@ -5,11 +5,11 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {IVerifier} from "../../src/IVerifier.sol";
+import {IVerifier} from "../../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
-import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {LeanAccountHarness} from "./FrameModel.sol";
 import {AcceptsEverything, ThirdScheme} from "./Frames.t.sol";
@@ -41,7 +41,7 @@ contract FrameOnlyTest is FrameSetup {
         vm.prank(sender);
         model.approve(APPROVE_EXECUTION_AND_PAYMENT);
         vm.signAndAttachDelegation(delegate, senderKey);
-        assertTrue(_senderFrame(sender, 0, abi.encodeCall(FrameValidation.initialize, (signers))));
+        assertTrue(_senderFrame(sender, 0, abi.encodeCall(LeanAccountBase.initialize, (signers))));
     }
 
     /// The transaction by which an EOA becomes this account: both claims, the approval of the default code, the
@@ -108,7 +108,7 @@ contract FrameOnlyTest is FrameSetup {
         _proveLeanSphincs(original, 0, digest);
         _installDelegate(bobEcdsaKey, address(onlyCode), initial);
 
-        bytes memory rotate = abi.encodeCall(FrameValidation.setSigners, (updated));
+        bytes memory rotate = abi.encodeCall(LeanAccountBase.setSigners, (updated));
         digest = _begin(bob);
         _proveLeanSphincs(original, 0, digest);
         _verify(bob, APPROVE_EXECUTION_AND_PAYMENT);
@@ -168,7 +168,7 @@ contract FrameOnlyTest is FrameSetup {
         _proveLeanSphincs(original, 0, digest);
         _proveLeanSphincs(replacement, 0, digest);
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
-        assertTrue(_senderFrame(dan, 0, abi.encodeCall(FrameValidation.setSigners, (next))));
+        assertTrue(_senderFrame(dan, 0, abi.encodeCall(LeanAccountBase.setSigners, (next))));
         assertEq(dan.codehash, codeHash);
         _assertSigners(danAccount, next);
 
@@ -186,9 +186,9 @@ contract FrameOnlyTest is FrameSetup {
 
     function test_constructorRequiresThePinnedFrameHelper() public {
         IPortableAccountCore.Signer[] memory noSigners = new IPortableAccountCore.Signer[](0);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         new LeanAccount(noSigners, recipient);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         new LeanAccount(noSigners, address(counter));
     }
 
@@ -366,10 +366,10 @@ contract FrameOnlyTest is FrameSetup {
         _migrate(key);
         _proved(true, key);
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
-        vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
+        vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
         account.verifyFrame();
         vm.prank(alice);
-        vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
+        vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
         account.verifyFrame();
     }
 
@@ -381,7 +381,7 @@ contract FrameOnlyTest is FrameSetup {
 
         _migrate(key);
         _proved(true, key);
-        _verifyReverts(alice, 0, FrameValidation.NothingToApprove.selector);
+        _verifyReverts(alice, 0, LeanAccountBase.NothingToApprove.selector);
     }
 
     // ------------------------------------------------------------------ shared signer storage

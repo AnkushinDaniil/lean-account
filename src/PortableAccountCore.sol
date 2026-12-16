@@ -3,7 +3,8 @@ pragma solidity ^0.8.28;
 
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
-import {IPortableAccountCore, IPortableImplementation, SIGNER_STORAGE} from "./IPortableAccountCore.sol";
+import {IPortableAccountCore, SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
+import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
 
 abstract contract PortableAccountCore is IPortableAccountCore {
     address internal immutable IMPLEMENTATION = address(this);

@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
-import {IPortableAccountCore} from "./IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../interfaces/IPortableAccountCore.sol";
 
 library SignerValidation {
     /// @dev Each proof has a two-byte length, in signer order. Zero means success, one means failure.

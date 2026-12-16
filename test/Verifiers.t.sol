@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IPortableAccountCore} from "../src/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
-import {ILeanSphincs, LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
+import {ILeanSphincs} from "../src/interfaces/ILeanSphincs.sol";
+import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
 

@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 
 /// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts. The model
 ///         runs PROOF verifiers, answers frame queries, records approvals and tracks pending delegations.
@@ -102,7 +102,7 @@ contract FrameModel {
 
     function setSelfDelegate(address delegate) external {
         require(inTransaction, Invalid("SETSELFDELEGATE outside a transaction of the model"));
-        require(delegate != address(0) && !refuseDelegation, FrameValidation.FrameInstructionFailed());
+        require(delegate != address(0) && !refuseDelegation, LeanAccountBase.FrameInstructionFailed());
         pendingDelegate[msg.sender] = delegate;
     }
 

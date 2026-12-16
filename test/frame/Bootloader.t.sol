@@ -2,10 +2,10 @@
 pragma solidity ^0.8.28;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {IPortableAccountCore as Core} from "../../src/IPortableAccountCore.sol";
+import {IPortableAccountCore as Core} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {FrameModel, LeanAccountHarness} from "./FrameModel.sol";
@@ -111,7 +111,7 @@ contract FrameBootloaderTest is FrameSetup {
         factory.deploy(keccak256(abi.encode(initial)));
         _proveEcdsa(aliceKey, 0, _begin(sender));
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
-        vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
+        vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
         account.verifyInitialFrame(initial);
 
         // This smaller list has a valid proof but commits to a different address.

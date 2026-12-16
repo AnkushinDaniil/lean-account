@@ -6,9 +6,9 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import {IPortableAccountCore} from "../src/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {FrameValidation} from "../src/frame/FrameValidation.sol";
+import {LeanAccountBase} from "../src/LeanAccountBase.sol";
 import {Setup} from "./utils/Setup.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 
@@ -144,7 +144,7 @@ contract SponsoredSetupTest is Setup {
         vm.signAndAttachDelegation(address(implementation), aliceKey);
         vm.expectEmit(address(entryPoint));
         emit IEntryPoint.UserOperationRevertReason(
-            digest, alice, 0, abi.encodeWithSelector(FrameValidation.FrameInstructionFailed.selector)
+            digest, alice, 0, abi.encodeWithSelector(LeanAccountBase.FrameInstructionFailed.selector)
         );
         _handle(op);
         assertEq(alice.code, abi.encodePacked(hex"ef0100", address(implementation)));

@@ -3,7 +3,8 @@ pragma solidity ^0.8.28;
 
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {IPortableAccountCore, IPortableImplementation} from "../src/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
+import {IPortableImplementation} from "../src/interfaces/IPortableImplementation.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";

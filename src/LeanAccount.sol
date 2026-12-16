@@ -3,18 +3,14 @@ pragma solidity ^0.8.28;
 
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
-import {IPortableAccountCore} from "./IPortableAccountCore.sol";
-import {FrameValidation} from "./frame/FrameValidation.sol";
-import {SignerValidation} from "./SignerValidation.sol";
-
-interface IUniversalAccountFactory {
-    function getAddress(IPortableAccountCore.Signer[] calldata initial) external view returns (address);
-}
+import {IUniversalAccountFactory} from "./interfaces/IUniversalAccountFactory.sol";
+import {LeanAccountBase} from "./LeanAccountBase.sol";
+import {SignerValidation} from "./libraries/SignerValidation.sol";
 
 /// @notice Frames account with signer rotation. The factory uses it as the initial implementation of every proxy.
 ///         A standalone deployment with initial signers has fixed code. An empty list creates an implementation
 ///         for proxies or delegated EOAs.
-contract LeanAccount is FrameValidation {
+contract LeanAccount is LeanAccountBase {
     IUniversalAccountFactory private immutable FACTORY = IUniversalAccountFactory(msg.sender);
 
     bytes32 private constant DOMAIN_TYPEHASH =
@@ -25,7 +21,7 @@ contract LeanAccount is FrameValidation {
     error WrongInitialSigners();
     error InvalidAuthorization();
 
-    constructor(Signer[] memory initialSigners, address frameHelper_) FrameValidation(frameHelper_) {
+    constructor(Signer[] memory initialSigners, address frameHelper_) LeanAccountBase(frameHelper_) {
         if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
 

@@ -2,8 +2,8 @@
 pragma solidity ^0.8.28;
 
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
-import {IVerifier} from "../IVerifier.sol";
-import {IFrameVerifier} from "../frame/IFrameVerifier.sol";
+import {IVerifier} from "../interfaces/IVerifier.sol";
+import {IFrameVerifier} from "../interfaces/IFrameVerifier.sol";
 
 /// @title EcdsaVerifier
 /// @notice The key is a 20-byte Ethereum address. ERC-4337 uses `r || s || v` with v = 27 or 28

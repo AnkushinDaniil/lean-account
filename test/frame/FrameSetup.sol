@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {Setup} from "../utils/Setup.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {FrameModel, LeanAccountWith4337Harness, Secp256k1VerifierModel} from "./FrameModel.sol";
 
 /// Runs the account and proof verifiers with Frame instructions supplied by the test model.
@@ -46,7 +46,7 @@ abstract contract FrameSetup is Setup {
     }
 
     function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(FrameValidation.MissingClaim.selector, signer, verifier, key);
+        return abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, signer, verifier, key);
     }
 
     /// A new frame transaction of `sender`, and its signature hash.

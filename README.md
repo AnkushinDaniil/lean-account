@@ -47,7 +47,8 @@ The ordered initial signer list determines the CREATE2 salt for an [ERC-1967 pro
 With matching deployments across chains, the same list gives the same address even when users choose
 different wallets or transaction types on each chain.
 
-Build `initial` from unique `(verifier, key)` pairs. `factory.getAddress(initial)` checks for deployed
+Build `initial` from unique `(verifier, key)` pairs.
+[`factory.getAddress(initial)`](src/interfaces/IUniversalAccountFactory.sol) checks for deployed
 verifier code, nonempty keys and a nonempty list. Before sending funds, check the actual verifier code,
 key encoding, and the intended wallet's `checkSigners(initial)`. The factory cannot check scheme-specific
 key validity. For native Frames use, each key must resolve to a distinct, supported proof claim.
@@ -102,7 +103,7 @@ factory.createAndMigrate(initial, implementation, initData, deadline, signatures
 The EIP-712 domain uses name `Bootloader`, version `1`, the chain ID and the predicted account as
 `verifyingContract`. The type is `Migrate(address bootloader,address implementation,bytes initData,uint256 deadline)`.
 The `bootloader` field is `address(factory.initialImplementation())`. The deadline is a Unix timestamp in seconds.
-[`SignerValidation`](src/SignerValidation.sol) requires the ABI-encoded [ERC-7913](https://eips.ethereum.org/EIPS/eip-7913)
+[`SignerValidation`](src/libraries/SignerValidation.sol) requires the ABI-encoded [ERC-7913](https://eips.ethereum.org/EIPS/eip-7913)
 `verify` magic value `0x024ad318` from every verifier. A legacy boolean response fails.
 
 The signature binds the wallet, setup and expiry. Anyone who sees it can submit **that exact installation**
@@ -136,21 +137,21 @@ These measurements do not establish public bundler acceptance.
 
 ### Default credential and address
 
-[`CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot)`](src/verifiers/CanonicalVerifiers.sol)
+[`DefaultVerifiers.hybridSigners(owner, pkSeed, pkRoot)`](src/libraries/DefaultVerifiers.sol)
 builds the list below. `leanSphincsSigners(pkSeed, pkRoot)` builds the PQ-only list. These optional Solidity
 library helpers check the key encodings and pinned verifier runtime hashes, including the underlying
 leanSPHINCS EVM verifier. Clients constructing the list themselves should make the same checks.
 
 | Signer | EVM verifier address | Key bytes | Frames proof verifier |
 | --- | --- | --- | --- |
-| [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0x4389599630CbCE4f4Dc08D5C7a750F8ce663DEdb` | 20-byte nonzero address | `0x81a1` |
-| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0xc4f039FEF2b4cc8Efc258f15e9B1A83FecB5C6fd` | `bytes18 pkSeed` followed by `bytes18 pkRoot`, with a nonzero root | `0x81a3` |
+| [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0x23e5Ad19B7b2055D7e4c8E30cf84364C5cf1914E` | 20-byte nonzero address | `0x81a1` |
+| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0x14108D0C9aFbce4767a9d86702165e3f268Fe407` | `bytes18 pkSeed` followed by `bytes18 pkRoot`, with a nonzero root | `0x81a3` |
 
 The [CREATE2](https://eips.ethereum.org/EIPS/eip-1014) address depends on the initial list and deployment recipe.
 
 ```solidity
 LeanAccount initialImplementation = factory.initialImplementation();
-IPortableAccountCore.Signer[] memory initial = CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot);
+IPortableAccountCore.Signer[] memory initial = DefaultVerifiers.hybridSigners(owner, pkSeed, pkRoot);
 bytes32 salt = keccak256(abi.encode(initial));
 bytes32 hash = keccak256(abi.encodePacked(
     type(ERC1967Proxy).creationCode, abi.encode(address(initialImplementation), "")
@@ -163,8 +164,9 @@ deterministic deployer with the same salt. Pin the build, including compiler set
 The address commits to the verifier addresses, key encodings and order. The factory deploys the initial
 implementation in its constructor, so changes to either contract's creation code change the deterministic
 factory address and the predicted account addresses. Keep the original deployment recipe for previously
-derived addresses, including undeployed ones. The canonical verifier addresses remain unchanged. Wallets
-using boolean verifiers must transition to ERC-7913 records before relying on this release's signature validation.
+derived addresses, including undeployed ones. The move to [`src/interfaces/`](src/interfaces) changes
+Solidity metadata and both adapter addresses. The underlying leanSPHINCS EVM verifier is unchanged.
+Wallets using boolean verifiers must transition to ERC-7913 records before relying on this release's signature validation.
 The chain ID, wallet choice, setup data, payer and transport are absent from the creation inputs.
 
 **What stays local?** Each chain has its own code, signers and nonces. Rotating keys on L1 leaves the original
@@ -179,16 +181,16 @@ each chain before using the address. Deploying a new bootloader cannot recover a
 | [`LeanAccount`](src/LeanAccount.sol) | Yes | No | Yes | Yes |
 | [`LeanAccountWith4337`](src/LeanAccountWith4337.sol) | Yes | Yes | Yes | Yes |
 
-Both wallets share [Frames validation, signer rotation and delegated EOA setup](src/frame/FrameValidation.sol)
-and accept ETH and token transfers. Only `LeanAccount` handles first use of a factory proxy. Both transports
-on `LeanAccountWith4337` read the same signer list. When compatible Frames instructions and verifiers become
-available, it can use either path with no account upgrade.
+Both wallets inherit Frames validation, signer rotation, delegated EOA setup and migration from
+[`LeanAccountBase`](src/LeanAccountBase.sol). Both accept ETH and token transfers. Only `LeanAccount`
+handles first use of a factory proxy. Both transports on `LeanAccountWith4337` read the same signer list.
+When compatible Frames instructions and verifiers become available, it can use either path with no account upgrade.
 
 **Changing the default keys** takes one `SENDER` self-call to `setSigners(next)` with claims from every
 current and proposed signer. For example, Alice can drop her ECDSA co-signer by proving both original keys
 and keeping just the leanSPHINCS entry. The address, original CREATE2 salt and implementation stay the same.
 
-[`IPortableAccountCore`](src/IPortableAccountCore.sol) defines `migrate(implementation, initData)`, `signers()`,
+[`IPortableAccountCore`](src/interfaces/IPortableAccountCore.sol) defines `migrate(implementation, initData)`, `signers()`,
 `updateNonce()` and the ERC-7201 layout at `leanaccount.storage.LeanAccount`. Each entry is a verifier address and key bytes.
 The ordered list must be nonempty and every signer is required. Both wallets can select other
 schemes, including a single PQ key. Losing any required key blocks authorized rotation and migration.
@@ -199,7 +201,8 @@ There is no threshold recovery or ERC-1271 message validation.
 1. All current signers authorize a first signed installation, a
    [validation update](#validation-updates-on-erc-4337), an explicit execution-time `migrate` call,
    or a `SENDER` self-call for Frames.
-2. The destination implementation must accept the live list through `IPortableImplementation.checkSigners`
+2. The destination implementation must accept the live list through
+   [`IPortableImplementation.checkSigners`](src/interfaces/IPortableImplementation.sol)
    and return `SIGNER_STORAGE`. Our implementations perform this check only when called directly.
 3. If supplied, `initData` runs by delegatecall into the new code **before** switching. It sees the account's
    storage and the caller of `migrate` (the account for installation or a self-call, the EntryPoint
@@ -216,8 +219,8 @@ destination on a chain without compatible Frames can strand the account. The fac
 authority and the wallets expose no separate UUPS upgrade function.
 
 Each Frames signer adapter must map its key to a unique native claim via
-[`IFrameVerifier.frameClaim`](src/frame/IFrameVerifier.sol). Dual-wallet adapters also need
-[`IVerifier.isKey` and `verify`](src/IVerifier.sol) for the same authority, even before Frames activates.
+[`IFrameVerifier.frameClaim`](src/interfaces/IFrameVerifier.sol). Dual-wallet adapters also need
+[`IVerifier.isKey` and `verify`](src/interfaces/IVerifier.sol) for the same authority, even before Frames activates.
 The checks cannot prove the adapter authenticates the same key on both paths or that a native verifier is active.
 Use trusted adapters. `hybridSigners` and `leanSphincsSigners` also work for generic creation, rotations
 and EOA initialization.
@@ -352,7 +355,8 @@ also inspect and bind the update bytes.
 
 A migration checks the destination against the resulting signers. With empty `callData`, any compatible
 portable destination can be installed, including a Frames-only wallet. A follow-up application requires
-the destination to accept the EntryPoint and selector via `supportsExecution4337`. The dual wallet accepts
+the destination to accept the EntryPoint and selector via
+[`supportsExecution4337`](src/interfaces/IExecution4337.sol). The dual wallet accepts
 `execute` and `executeBatch`. A transient flag blocks later validation updates for the same account once
 a call is pending in the bundle. This prevents a second update from redirecting the first call.
 Third-party wallets accepting the handoff must work immediately with the shared signers and reject
@@ -370,11 +374,11 @@ A `PROOF` frame proves a `(verifier, key, message)` claim. For an operation, its
 canonical transaction signing hash. `verifyFrame()` checks `HASCLAIM` for every active signer against that hash
 and calls `APPROVE` for the scope requested by the frame. The protocol then executes the `SENDER` frames as the
 account. The account adapters define which claims to check through
-[`IFrameVerifier`](src/frame/IFrameVerifier.sol).
+[`IFrameVerifier`](src/interfaces/IFrameVerifier.sol).
 
 The ECDSA adapter uses the protocol's secp256k1 proof verifier at `0x81a1`, with `v || r || s` and `v` equal to
 0 or 1. The leanSPHINCS adapter uses `keccak256(pkSeed || pkRoot)` as its claim key. Its proof is the 36-byte
-public key followed by the 5,646-byte signature. The canonical adapter targets the draft native proof
+public key followed by the 5,646-byte signature. The default adapter targets the draft native proof
 verifier at `0x81a3`.
 
 To rotate keys on either wallet, supply claims from every current and proposed signer, then call

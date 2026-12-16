@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IVerifier} from "../IVerifier.sol";
-import {IPortableAccountCore as Core} from "../IPortableAccountCore.sol";
+import {IVerifier} from "../interfaces/IVerifier.sol";
+import {IPortableAccountCore as Core} from "../interfaces/IPortableAccountCore.sol";
 
 /// @dev Zero-salt CREATE2 deployments from script/Deploy.s.sol. These are EVM contracts.
 ///      The leanSPHINCS adapter's runtime also commits to its EVM and native verifier addresses.
-library CanonicalVerifiers {
-    IVerifier internal constant ECDSA = IVerifier(0x4389599630CbCE4f4Dc08D5C7a750F8ce663DEdb);
-    IVerifier internal constant LEAN_SPHINCS = IVerifier(0xc4f039FEF2b4cc8Efc258f15e9B1A83FecB5C6fd);
+library DefaultVerifiers {
+    IVerifier internal constant ECDSA = IVerifier(0x23e5Ad19B7b2055D7e4c8E30cf84364C5cf1914E);
+    IVerifier internal constant LEAN_SPHINCS = IVerifier(0x14108D0C9aFbce4767a9d86702165e3f268Fe407);
     address internal constant LEAN_SPHINCS_EVM = 0x7d958f195d9198f6C7baEd30e4b440Afa33aC80e;
 
     error UnexpectedVerifierCode(address verifier);
@@ -46,11 +46,11 @@ library CanonicalVerifiers {
     }
 
     function checkEcdsa() internal view {
-        _check(address(ECDSA), 0x45d353de1c5be7346986580b475dd5680cc81c18a428741e4185bc8769cdf7ff);
+        _check(address(ECDSA), 0xcb2bec837b5ac7f7d914a1fb008eeb01db811d32db0f78a57c90f07b5794f66b);
     }
 
     function checkLeanSphincs() internal view {
-        _check(address(LEAN_SPHINCS), 0x477c17f6f774f3e05c542554752f83a2100a9579a9bd825d52e45d58417e5701);
+        _check(address(LEAN_SPHINCS), 0x7e3e2e2617c923b06be5b47c2484165eb5804ea193f56d08447de094f8e83bc4);
         _check(LEAN_SPHINCS_EVM, 0x061b0b4ddc34ba1a629a8afbffa16f20217cd825bc654a5a2b5db5699b7b4a4a);
     }
 

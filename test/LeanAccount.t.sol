@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {CanonicalVerifiers} from "../src/verifiers/CanonicalVerifiers.sol";
+import {DefaultVerifiers} from "../src/libraries/DefaultVerifiers.sol";
 
 import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
@@ -15,10 +15,10 @@ import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 import {IERC1155Receiver} from "@openzeppelin/contracts/token/ERC1155/IERC1155Receiver.sol";
 
-import {IVerifier} from "../src/IVerifier.sol";
+import {IVerifier} from "../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {IPortableAccountCore} from "../src/IPortableAccountCore.sol";
-import {IFrameVerifier} from "../src/frame/IFrameVerifier.sol";
+import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
+import {IFrameVerifier} from "../src/interfaces/IFrameVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Counter, Setup} from "./utils/Setup.sol";
 
@@ -669,7 +669,7 @@ contract LeanAccountTest is Setup {
         bytes memory junk
     ) public {
         vm.assume(owner != address(0) && pkRoot != 0);
-        LeanAccountWith4337 account = _create(CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot));
+        LeanAccountWith4337 account = _create(DefaultVerifiers.hybridSigners(owner, pkSeed, pkRoot));
         assertEq(_validate(account, userOpHash, junk), SIG_VALIDATION_FAILED);
     }
 
@@ -682,7 +682,7 @@ contract LeanAccountTest is Setup {
         uint256 salt
     ) public {
         vm.assume(owner != address(0) && pkRoot != 0);
-        LeanAccountWith4337 account = _create(CanonicalVerifiers.hybridSigners(owner, pkSeed, pkRoot));
+        LeanAccountWith4337 account = _create(DefaultVerifiers.hybridSigners(owner, pkSeed, pkRoot));
         bytes memory ecdsa = abi.encodePacked(
             keccak256(abi.encode(salt, "r")), keccak256(abi.encode(salt, "s")) >> 1, uint8(27 + salt % 2)
         );
@@ -810,7 +810,7 @@ contract LeanAccountTest is Setup {
                 _validate(account, bytes32(uint256(userOpHash) ^ (1 << 255)), _pack(signature)), SIG_VALIDATION_FAILED
             );
 
-            account = _create(CanonicalVerifiers.hybridSigners(alice, pkSeed, pkRoot));
+            account = _create(DefaultVerifiers.hybridSigners(alice, pkSeed, pkRoot));
             bytes memory both = _pack(_ecdsa(aliceKey, userOpHash), signature);
             assertEq(_validate(account, userOpHash, both), SIG_VALIDATION_SUCCESS, "with ECDSA");
             emit log_named_uint("validateUserOp, ECDSA and leanSphincs: gas of the call", vm.lastCallGas().gasTotalUsed);

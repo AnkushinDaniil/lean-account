@@ -5,7 +5,7 @@ import {EntryPoint} from "account-abstraction/core/EntryPoint.sol";
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {IPortableAccountCore as Core} from "../src/IPortableAccountCore.sol";
+import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {Validation4337} from "../src/Validation4337.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";

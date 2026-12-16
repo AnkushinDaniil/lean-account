@@ -6,10 +6,10 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
 import {Deploy} from "../script/Deploy.s.sol";
-import {IPortableAccountCore as Core} from "../src/IPortableAccountCore.sol";
+import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {CanonicalVerifiers} from "../src/verifiers/CanonicalVerifiers.sol";
+import {DefaultVerifiers} from "../src/libraries/DefaultVerifiers.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
 
@@ -19,15 +19,15 @@ contract AccountBootloaderTest is Setup {
 
     /// External boundary for testing the optional profile's library checks.
     function checkedHybrid(address owner, bytes18 root) external view {
-        CanonicalVerifiers.hybridSigners(owner, SEED, root);
+        DefaultVerifiers.hybridSigners(owner, SEED, root);
     }
 
-    function test_canonicalProfileRequiresExactVerifierCode() public {
+    function test_defaultProfileRequiresExactVerifierCode() public {
         address[3] memory dependencies = [address(ecdsaVerifier), address(leanSphincsVerifier), address(leanSphincs)];
         for (uint256 i; i < dependencies.length; ++i) {
             address dependency = dependencies[i];
             bytes memory expected = dependency.code;
-            bytes memory err = abi.encodeWithSelector(CanonicalVerifiers.UnexpectedVerifierCode.selector, dependency);
+            bytes memory err = abi.encodeWithSelector(DefaultVerifiers.UnexpectedVerifierCode.selector, dependency);
             vm.etch(dependency, "");
             vm.expectRevert(err);
             this.checkedHybrid(alice, ROOT);
@@ -38,7 +38,7 @@ contract AccountBootloaderTest is Setup {
         }
     }
 
-    function test_canonicalProfileRejectsInvalidInitialKeys() public {
+    function test_defaultProfileRejectsInvalidInitialKeys() public {
         vm.expectPartialRevert(Core.InvalidKey.selector);
         this.checkedHybrid(address(0), ROOT);
         vm.expectPartialRevert(Core.InvalidKey.selector);
@@ -49,9 +49,7 @@ contract AccountBootloaderTest is Setup {
         Deploy script = new Deploy();
         script.deployVerifiers();
         vm.etch(address(leanSphincs), hex"00");
-        vm.expectRevert(
-            abi.encodeWithSelector(CanonicalVerifiers.UnexpectedVerifierCode.selector, address(leanSphincs))
-        );
+        vm.expectRevert(abi.encodeWithSelector(DefaultVerifiers.UnexpectedVerifierCode.selector, address(leanSphincs)));
         script.deployVerifiers();
     }
 
@@ -130,7 +128,7 @@ contract AccountBootloaderTest is Setup {
     }
 
     function test_bootloaderCannotBeTheUserOperationSender() public {
-        Core.Signer[] memory initial = CanonicalVerifiers.hybridSigners(alice, SEED, ROOT);
+        Core.Signer[] memory initial = DefaultVerifiers.hybridSigners(alice, SEED, ROOT);
         address proxy = factory.create(initial);
         vm.deal(proxy, 1 ether);
         bytes memory migration = abi.encodeCall(Core.migrate, (address(implementation), ""));

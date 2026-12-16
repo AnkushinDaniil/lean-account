@@ -47,9 +47,3 @@ interface IPortableAccountCore {
     ///         The user must trust the destination code, which gains full control of the account.
     function migrate(address implementation, bytes calldata initData) external;
 }
-
-/// @notice A migration destination checks that it can use the current keys and reports its layout.
-///         Called on the implementation itself, never through an account proxy.
-interface IPortableImplementation {
-    function checkSigners(IPortableAccountCore.Signer[] calldata current) external view returns (bytes32);
-}

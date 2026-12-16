@@ -4,13 +4,13 @@ pragma solidity ^0.8.28;
 import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {IVerifier} from "../../src/IVerifier.sol";
+import {IVerifier} from "../../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
-import {FrameCode} from "../../src/frame/FrameCode.sol";
+import {FrameCode} from "../../src/libraries/FrameCode.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
-import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
-import {IFrameVerifier} from "../../src/frame/IFrameVerifier.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
+import {IFrameVerifier} from "../../src/interfaces/IFrameVerifier.sol";
 import {FrameModel} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
 
@@ -103,9 +103,9 @@ contract FramesTest is FrameSetup {
         bytes32 ecdsaKey = bytes32(uint256(uint160(alice)));
         bytes32 leanSphincsKey = keccak256(_publicKey(key));
         bytes memory noEcdsa =
-            abi.encodeWithSelector(FrameValidation.MissingClaim.selector, 0, SECP256K1_VERIFIER, ecdsaKey);
+            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, ecdsaKey);
         bytes memory noLeanSphincs =
-            abi.encodeWithSelector(FrameValidation.MissingClaim.selector, 1, leanSphincsProof, leanSphincsKey);
+            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 1, leanSphincsProof, leanSphincsKey);
 
         // no PROOF frame at all
         bytes32 sigHash = _begin(address(account));
@@ -198,9 +198,9 @@ contract FramesTest is FrameSetup {
 
         sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(account, 0, FrameValidation.NothingToApprove.selector);
+        _verifyReverts(account, 0, LeanAccountBase.NothingToApprove.selector);
         // the atomic batch flag is not an approval scope
-        _verifyReverts(account, 4, FrameValidation.NothingToApprove.selector);
+        _verifyReverts(account, 4, LeanAccountBase.NothingToApprove.selector);
     }
 
     /// One account pays for the transaction of another: each approves its part, on the claims of its own signers.
@@ -220,7 +220,7 @@ contract FramesTest is FrameSetup {
             sponsor,
             APPROVE_PAYMENT,
             abi.encodeWithSelector(
-                FrameValidation.MissingClaim.selector, 0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob)))
+                LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob)))
             )
         );
 
@@ -252,7 +252,7 @@ contract FramesTest is FrameSetup {
         address[4] memory callers = [address(this), address(account), address(entryPoint), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
-            vm.expectRevert(FrameValidation.NotFrameEntryPoint.selector);
+            vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
             account.verifyFrame();
         }
         assertFalse(model.senderApproved());
@@ -288,7 +288,7 @@ contract FramesTest is FrameSetup {
             _senderFrame(
                 address(account),
                 0,
-                abi.encodeCall(FrameValidation.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))
+                abi.encodeCall(LeanAccountBase.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))
             )
         );
         _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
@@ -310,7 +310,7 @@ contract FramesTest is FrameSetup {
         next[0] = current[0];
         next[1] = current[1];
         next[2] = _signer(ecdsaVerifier, abi.encodePacked(guardian));
-        bytes memory update = abi.encodeCall(FrameValidation.setSigners, (next));
+        bytes memory update = abi.encodeCall(LeanAccountBase.setSigners, (next));
 
         bytes32 sigHash = _begin(address(account));
         _proveEcdsa(aliceKey, 0, sigHash);
@@ -340,7 +340,7 @@ contract FramesTest is FrameSetup {
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
             abi.encodeWithSelector(
-                FrameValidation.MissingClaim.selector, 2, SECP256K1_VERIFIER, bytes32(uint256(uint160(guardian)))
+                LeanAccountBase.MissingClaim.selector, 2, SECP256K1_VERIFIER, bytes32(uint256(uint160(guardian)))
             )
         );
     }
@@ -420,7 +420,7 @@ contract FramesTest is FrameSetup {
         _verifyReverts(
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
-            abi.encodeWithSelector(FrameValidation.MissingClaim.selector, 0, leanSphincsProof, keccak256(next[0].key))
+            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 0, leanSphincsProof, keccak256(next[0].key))
         );
 
         _proveLeanSphincs(replacement, 0, _begin(address(account)));
@@ -490,7 +490,7 @@ contract FramesTest is FrameSetup {
         _verifyReverts(
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
-            abi.encodeWithSelector(FrameValidation.MissingClaim.selector, 1, proofVerifier, thirdKey)
+            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 1, proofVerifier, thirdKey)
         );
         model.proofFrame(proofVerifier, thirdKey, 0, "");
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
@@ -526,7 +526,7 @@ contract FramesTest is FrameSetup {
         LeanAccountWith4337 account = _create(signers);
 
         vm.prank(FRAME_ENTRY_POINT);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         account.verifyFrame{gas: 500_000}();
 
         bytes32 userOpHash = keccak256("an operation");
@@ -545,7 +545,7 @@ contract FramesTest is FrameSetup {
 
     function test_theAccountRejectsAnUnrecognizedHelper() public {
         address otherHelper = address(new AcceptsEverything());
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         new LeanAccountWith4337(entryPoint, otherHelper);
     }
 

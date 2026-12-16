@@ -6,8 +6,8 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
-import {IPortableAccountCore} from "../../src/IPortableAccountCore.sol";
-import {FrameValidation} from "../../src/frame/FrameValidation.sol";
+import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
+import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {LeanAccountWith4337Harness} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
@@ -214,7 +214,7 @@ contract DelegationTest is FrameSetup {
         _proveLeanSphincs(key, 0, sigHash);
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
         _approved(true, key);
-        assertTrue(_self(abi.encodeCall(FrameValidation.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))));
+        assertTrue(_self(abi.encodeCall(LeanAccountBase.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))));
         _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
 
         _approved(false, key);
@@ -280,7 +280,7 @@ contract DelegationTest is FrameSetup {
         // the instruction halts and no change is recorded
         model.setRefuseDelegation(true);
         vm.prank(alice);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         account.migrate(address(frameCode), "");
         model.setRefuseDelegation(false);
 
@@ -295,12 +295,12 @@ contract DelegationTest is FrameSetup {
         _initialize(key);
 
         vm.prank(alice, alice);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         account.migrate{gas: 500_000}(address(implementation), "");
         assertEq(account.signers().length, 2);
 
         vm.prank(FRAME_ENTRY_POINT);
-        vm.expectRevert(FrameValidation.FrameInstructionFailed.selector);
+        vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
         account.verifyFrame{gas: 500_000}();
     }
 

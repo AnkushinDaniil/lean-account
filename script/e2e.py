@@ -40,9 +40,9 @@ FUNDER_KEY = os.environ.get("PRIVATE_KEY") or sys.exit("PRIVATE_KEY is not set")
 FACTORY = os.environ.get("UNIVERSAL_ACCOUNT_FACTORY") or sys.exit("UNIVERSAL_ACCOUNT_FACTORY is not set")
 IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
 BUNDLER = os.environ.get("BUNDLER_URL")
-# Deploy.s.sol checks these addresses and their code against CanonicalVerifiers.sol.
-ECDSA = "0x4389599630CbCE4f4Dc08D5C7a750F8ce663DEdb"
-LEAN_SPHINCS = "0xc4f039FEF2b4cc8Efc258f15e9B1A83FecB5C6fd"
+# Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
+ECDSA = "0x23e5Ad19B7b2055D7e4c8E30cf84364C5cf1914E"
+LEAN_SPHINCS = "0x14108D0C9aFbce4767a9d86702165e3f268Fe407"
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
 USER_OPERATION_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
 GWEI = 10**9

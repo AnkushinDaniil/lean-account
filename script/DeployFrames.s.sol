@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {console} from "forge-std/console.sol";
-import {FrameCode} from "../src/frame/FrameCode.sol";
+import {FrameCode} from "../src/libraries/FrameCode.sol";
 import {UniversalAccountFactory} from "../src/UniversalAccountFactory.sol";
 import {DeterministicDeploy} from "./DeterministicDeploy.sol";
 
