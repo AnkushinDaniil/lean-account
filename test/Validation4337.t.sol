@@ -7,7 +7,6 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {Validation4337} from "../src/Validation4337.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
 
@@ -75,7 +74,7 @@ contract Validation4337Test is Setup {
         bytes32 digest =
             target.validationUpdateHash(address(account), 1, initial, entryPoint.getUserOpHash(ops[1]), update);
         ops[1].signature = _updateSignature(update, _pack(_ecdsa(aliceKey, digest)));
-        _expectRejection(1, abi.encodeWithSelector(Validation4337.PendingExecution.selector));
+        _expectRejection(1, abi.encodeWithSelector(LeanAccountWith4337.PendingExecution.selector));
         vm.prank(bundler, bundler);
         entryPoint.handleOps(ops, beneficiary);
         assertEq(account.implementation(), address(implementation));
@@ -179,12 +178,12 @@ contract Validation4337Test is Setup {
         bytes memory action = abi.encodeCall(Core.migrate, (address(implementation), ""));
         PackedUserOperation memory op = _op(address(account), "", action);
         _sign(op, abi.encodePacked(address(implementation)));
-        _expectRejection(0, abi.encodeWithSelector(Validation4337.UnsupportedExecution.selector));
+        _expectRejection(0, abi.encodeWithSelector(LeanAccountWith4337.UnsupportedExecution.selector));
         _handle(op);
         assertEq(account.updateNonce(), 0);
         op.callData = "";
         _sign(op, abi.encodePacked(address(0)));
-        _expectRejection(0, abi.encodeWithSelector(Validation4337.InvalidUpdate.selector));
+        _expectRejection(0, abi.encodeWithSelector(LeanAccountWith4337.InvalidUpdate.selector));
         _handle(op);
         assertEq(account.updateNonce(), 0);
     }
@@ -220,7 +219,7 @@ contract Validation4337Test is Setup {
         LeanAccountWith4337 other = new LeanAccountWith4337(new EntryPoint(), frameHelper);
         PackedUserOperation memory op = _pay(account, 1 ether);
         _sign(op, abi.encodePacked(address(other)));
-        _expectRejection(0, abi.encodeWithSelector(Validation4337.UnsupportedExecution.selector));
+        _expectRejection(0, abi.encodeWithSelector(LeanAccountWith4337.UnsupportedExecution.selector));
         _handle(op);
         assertEq(account.updateNonce(), 0);
         assertEq(account.implementation(), address(implementation));
@@ -241,7 +240,7 @@ contract Validation4337Test is Setup {
         account.initialize4337(list);
         PackedUserOperation memory op = _op(alice, "", "");
         _sign(op, abi.encodePacked(address(implementation)));
-        _expectRejection(0, abi.encodeWithSelector(Validation4337.InvalidUpdate.selector));
+        _expectRejection(0, abi.encodeWithSelector(LeanAccountWith4337.InvalidUpdate.selector));
         _handle(op);
         assertEq(account.updateNonce(), 0);
         _assertSigners(account, list);
@@ -256,7 +255,7 @@ contract Validation4337Test is Setup {
         ops[1] = _op(address(account), "", "");
         ops[1].nonce = 1;
         _sign(ops[1], abi.encodePacked(address(target)));
-        _expectRejection(1, abi.encodeWithSelector(Validation4337.PendingExecution.selector));
+        _expectRejection(1, abi.encodeWithSelector(LeanAccountWith4337.PendingExecution.selector));
         vm.prank(bundler, bundler);
         entryPoint.handleOps(ops, beneficiary);
         assertEq(recipient.balance, 0);

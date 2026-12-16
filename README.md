@@ -307,6 +307,11 @@ as complete. See [the sponsored setup tests](test/SponsoredSetup.t.sol).
 
 ## Signing and rotation
 
+Both wallets inherit `setSigners` and `setSignersAndMigrate` from [`LeanAccountBase`](src/LeanAccountBase.sol).
+Frames uses native claims. `LeanAccountWith4337` also accepts inline or staged proofs through ERC-4337.
+Both paths call [`PortableAccountCore._replaceSigners`](src/PortableAccountCore.sol) to replace the same
+list, emit signer events and advance the same update nonce.
+
 ### ERC-4337
 
 Each signer signs the EntryPoint's `userOpHash` for ordinary operations or the
@@ -332,9 +337,9 @@ account, chain and ordered list. There are two ways to provide the proofs.
 
 ### Validation updates on ERC-4337
 
-An installed [`LeanAccountWith4337`](src/LeanAccountWith4337.sol) can use
-[`Validation4337`](src/Validation4337.sol) to commit an update before executing a separate application
-call. If that call fails, the update persists as long as the outer transaction succeeds.
+[`LeanAccountWith4337`](src/LeanAccountWith4337.sol) can commit a rotation, migration or both during
+UserOperation validation. If the subsequent application call fails, the update persists as long as the
+outer transaction succeeds.
 
 For a mandatory update, `op.signature` starts with the four ASCII bytes `BL01`, then the four-byte big-endian
 update length, the update bytes and the usual length-prefixed signatures.
