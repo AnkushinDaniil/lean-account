@@ -75,7 +75,7 @@ contract LeanAccount is LeanAccountBase {
     /// @dev The relay's transaction approval alone cannot authorize an installation.
     function migrateWithClaim(address target, bytes calldata initData, uint256 deadline) external {
         bytes32 hash = _initialMigrationHash(target, initData, deadline);
-        _requireClaims(_signers(), hash);
+        _requireClaims(_signers(), abi.encodePacked(hash, bytes8(0)));
         this.migrate(target, initData);
     }
 
