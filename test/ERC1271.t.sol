@@ -42,14 +42,7 @@ contract ERC1271Test is Setup {
                 address(account)
             )
         );
-        bytes32 message = keccak256(
-            abi.encode(
-                keccak256("AccountMessage(address implementation,uint256 updateNonce,bytes32 hash)"),
-                address(initialImplementation),
-                uint256(0),
-                HASH
-            )
-        );
+        bytes32 message = keccak256(abi.encode(keccak256("AccountMessage(bytes32 hash)"), HASH));
         bytes32 digest = keccak256(abi.encodePacked(hex"1901", domain, message));
         assertEq(account.messageHash(HASH), digest);
         bytes memory proof = _pack(_ecdsa(aliceKey, digest));
@@ -107,12 +100,14 @@ contract ERC1271Test is Setup {
         assertEq(account.isValidSignature(hash, proof), VALID);
     }
 
-    function test_rotationToPqOnlyRequiresAFreshMessageProof() public {
+    function test_rotationToPqOnlyAcceptsTheRetainedProof() public {
         LeanSphincsSigner.Key memory key = _key("retained");
         LeanAccountWith4337 account = _aliceAccount(key);
         bytes32 digest = account.messageHash(HASH);
         bytes memory pq = key.sign(digest, 0);
-        assertEq(account.isValidSignature(HASH, _pack(_ecdsa(aliceKey, digest), pq)), VALID);
+        bytes memory hybrid = _pack(_ecdsa(aliceKey, digest), pq);
+        assertEq(account.isValidSignature(HASH, hybrid), VALID);
+        assertEq(account.isValidSignature(HASH, _pack(pq)), INVALID);
 
         Core.Signer[] memory next = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes[] memory proofs = new bytes[](1);
@@ -120,24 +115,48 @@ contract ERC1271Test is Setup {
         vm.prank(address(account));
         account.setSigners4337(next, proofs);
 
-        // Dropping the ECDSA proof from the old message cannot authorize it under the new policy.
-        assertEq(account.isValidSignature(HASH, _pack(pq)), INVALID);
-        assertEq(account.isValidSignature(HASH, _pack(key.sign(account.messageHash(HASH), 0))), VALID);
+        assertEq(account.messageHash(HASH), digest);
+        assertEq(account.isValidSignature(HASH, hybrid), INVALID);
+        assertEq(account.isValidSignature(HASH, _pack(pq)), VALID);
     }
 
-    function test_failedMigrationPreservesMessageButRoundTripDoesNotReviveIt() public {
-        LeanAccount account = LeanAccount(payable(factory.create(_single(), 0)));
-        SetupWallet other = new SetupWallet(); // Portable wallet without ERC-1271.
+    function test_restoringSignerRestoresSignatureValidity() public {
+        LeanAccountWith4337 account = _create(_single());
         bytes memory proof = _pack(_ecdsa(aliceKey, account.messageHash(HASH)));
+        assertEq(account.isValidSignature(HASH, proof), VALID);
+
+        (address bob, uint256 bobKey) = makeAddrAndKey("bob");
+        Core.Signer[] memory next = new Core.Signer[](1);
+        next[0] = _signer(ecdsaVerifier, abi.encodePacked(bob));
+        bytes[] memory proofs = new bytes[](1);
+        proofs[0] = _ecdsa(bobKey, account.setSignersHash(next));
+        vm.prank(address(account));
+        account.setSigners4337(next, proofs);
+        assertEq(account.isValidSignature(HASH, proof), INVALID);
+
+        next = _single();
+        proofs[0] = _ecdsa(aliceKey, account.setSignersHash(next));
+        vm.prank(address(account));
+        account.setSigners4337(next, proofs);
+        assertEq(account.isValidSignature(HASH, proof), VALID);
+    }
+
+    function test_messageSurvivesFailedMigrationAndRoundTripBetweenLeanWallets() public {
+        LeanAccount account = LeanAccount(payable(factory.create(_single(), 0)));
+        SetupWallet other = new SetupWallet();
+        bytes32 digest = account.messageHash(HASH);
+        bytes memory proof = _pack(_ecdsa(aliceKey, digest));
         vm.startPrank(address(account));
         vm.expectRevert(Core.SignersChanged.selector);
         account.migrate(address(other), abi.encodeCall(other.changePolicy, ()));
         assertEq(account.isValidSignature(HASH, proof), VALID);
-        account.migrate(address(other), "");
+        account.migrate(address(implementation), "");
+        assertEq(account.messageHash(HASH), digest);
+        assertEq(account.isValidSignature(HASH, proof), VALID);
         account.migrate(address(initialImplementation), "");
         vm.stopPrank();
         assertEq(account.updateNonce(), 2);
-        assertEq(account.isValidSignature(HASH, proof), INVALID);
-        assertEq(account.isValidSignature(HASH, _pack(_ecdsa(aliceKey, account.messageHash(HASH)))), VALID);
+        assertEq(account.messageHash(HASH), digest);
+        assertEq(account.isValidSignature(HASH, proof), VALID);
     }
 }

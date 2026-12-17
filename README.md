@@ -282,11 +282,15 @@ or an EntryPoint. Each signer needs a callable ERC-7913 verifier. A Frames claim
 2. The app calls `account.isValidSignature(hash, signature)` with the **original** hash.
    Success returns `0x1626ba7e`. Missing or invalid proofs return `0xffffffff`.
 
-The draft uses the EIP-712 type `AccountMessage(address implementation,uint256 updateNonce,bytes32 hash)`
-with domain name `LeanAccount`, version `1`, the chain ID and the account address as `verifyingContract`.
-The caller can be a verification helper. Apps must include their own replay protection in the original hash.
-Ordinary payments leave messages valid. Rotation or migration invalidates them, even after returning to
-the same keys and implementation. A reverted update preserves them.
+Both wallets use the EIP-712 type `AccountMessage(bytes32 hash)` with domain name `LeanAccount`,
+version `1`, the chain ID and the account address as `verifyingContract`. Any caller can verify a signature.
+The digest stays the same across rotations and migrations, so a signature survives a switch between
+the two wallets with the same signers.
+
+Verification always uses the current signer list. Removing a key stops its proof from counting.
+Restoring the same list can make an old signature valid again. If a hybrid account drops ECDSA,
+the original leanSPHINCS proof alone can satisfy the new policy. Apps must enforce their own replay
+protection and cancellation rules, for example with nonces and deadlines bound to the application hash.
 
 ### Atomic rotation and migration
 
