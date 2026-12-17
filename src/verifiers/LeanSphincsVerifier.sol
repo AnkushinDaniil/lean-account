@@ -47,8 +47,8 @@ contract LeanSphincsVerifier is IVerifier, IFrameVerifier {
         return this.verify.selector;
     }
 
-    function frameClaim(bytes calldata key) external view returns (address, bytes32) {
-        if (!isKey(key)) return (address(0), bytes32(0));
-        return (frameVerifier, keccak256(key));
+    function frameClaim(bytes calldata key) external view returns (address, bytes memory) {
+        if (!isKey(key)) return (address(0), "");
+        return (frameVerifier, key);
     }
 }

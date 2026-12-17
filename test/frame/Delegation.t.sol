@@ -174,7 +174,7 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, leanSphincsProof, keccak256(_publicKey(key))));
         sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         _approved(true, key);
         assertTrue(_senderFrame(recipient, 1 ether, ""));
         assertEq(recipient.balance, 1 ether);
@@ -212,7 +212,7 @@ contract DelegationTest is FrameSetup {
         // the signers are what they were: both sign, until the account removes one
         bytes32 sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         _approved(true, key);
         assertTrue(_self(abi.encodeCall(LeanAccountBase.setSigners, (_leanSphincsSigners(key.pkSeed, key.pkRoot)))));
         _assertSigners(account, _leanSphincsSigners(key.pkSeed, key.pkRoot));
@@ -258,7 +258,7 @@ contract DelegationTest is FrameSetup {
         sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
         vm.prank(alice);
-        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceWord));
+        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         account.migrate(address(frameCode), "");
 
         _approved(true, key);

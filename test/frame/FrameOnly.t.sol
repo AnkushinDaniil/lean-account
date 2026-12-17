@@ -235,18 +235,20 @@ contract FrameOnlyTest is FrameSetup {
         bytes32 sigHash = _begin(alice);
         _proveEcdsa(aliceKey, 0, sigHash);
         vm.prank(alice);
-        vm.expectRevert(_missing(1, proofVerifier, thirdKey));
+        vm.expectRevert(_missing(1, proofVerifier, keccak256(abi.encode(thirdKey))));
         account.initialize(signers);
 
-        model.proofFrame(proofVerifier, thirdKey, 0, "");
+        model.proofFrame(proofVerifier, abi.encode(thirdKey), 0, "");
         vm.prank(alice);
         account.initialize(signers);
         _assertSigners(account, signers);
 
         sigHash = _begin(alice);
         _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, proofVerifier, thirdKey));
-        model.proofFrame(proofVerifier, thirdKey, 0, "");
+        _verifyReverts(
+            alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, proofVerifier, keccak256(abi.encode(thirdKey)))
+        );
+        model.proofFrame(proofVerifier, abi.encode(thirdKey), 0, "");
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
     }
 
@@ -291,7 +293,7 @@ contract FrameOnlyTest is FrameSetup {
         // the leanSphincs claim alone
         _proved(false, key);
         vm.prank(alice);
-        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceWord));
+        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         account.initialize(signers);
 
         // the claim of another leanSphincs key
@@ -359,7 +361,7 @@ contract FrameOnlyTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, leanSphincsProof, keccak256(_publicKey(key))));
 
         _proved(false, key);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
     }
 
     function test_verifyFrame_isForTheFrameEntryPoint() public {

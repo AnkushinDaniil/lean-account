@@ -3,9 +3,9 @@
 /// (SHA-256 of that file: 14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0.)
 /// The functions and the verification are that file's, unchanged; only the input and the rejections differ.
 ///
-/// calldata: key (32 bytes) || msg (32) || P (18) || root (18) || signature (5646): 5746 bytes, and nothing else.
-/// The claim holds, and the call succeeds with no data, if key = keccak256(P || root) and the signature is a
-/// leanSphincs signature of the 36-byte message msg || 0x00000000 under the public key P || root. Anything else
+/// calldata: 0x2420 || P (18) || root (18) || msg (32) || signature (5646): 5716 bytes, and nothing else.
+/// The claim holds, and the call succeeds with no data, for a leanSphincs signature of the 36-byte
+/// message msg || 0x00000000 under the nonzero public key P || root. Anything else
 /// reverts. No storage, no call, no instruction that reads the context, the block or the transaction.
 object "LeanSphincsProof" {
     code {
@@ -14,13 +14,13 @@ object "LeanSphincsProof" {
     }
     object "runtime" {
         code {
-            if iszero(eq(calldatasize(), 5746)) { revert(0, 0) }
-            calldatacopy(0, 64, 36)
-            if iszero(eq(keccak256(0, 36), calldataload(0))) { revert(0, 0) }
+            if iszero(eq(calldatasize(), 5716)) { revert(0, 0) }
+            if iszero(eq(shr(240, calldataload(0)), 0x2420)) { revert(0, 0) }
             // the halves of the public key, each at the start of its word; the message, whose bytes 32 to 35 are zero
-            let P := and(calldataload(64), 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000)
-            let root := and(calldataload(82), 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000)
-            let m0 := calldataload(32)
+            let P := and(calldataload(2), 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000)
+            let root := and(calldataload(20), 0xffffffffffffffffffffffffffffffffffff0000000000000000000000000000)
+            if iszero(or(P, root)) { revert(0, 0) }
+            let m0 := calldataload(38)
             let m1 := 0
 
             // Memory: P at 0x00, the address at 0x12, the payload from 0x28 (see evm/gen.py). An address is the 22 low

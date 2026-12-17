@@ -9,29 +9,8 @@ import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {EcdsaVerifier} from "../../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
 import {DifferentLayout, SetupWallet} from "../GenericBootloader.t.sol";
-import {FrameModel, LeanAccountHarness} from "./FrameModel.sol";
+import {LeanAccountHarness, ModeledFrameHelper} from "./FrameModel.sol";
 import {FrameSetup} from "./FrameSetup.sol";
-
-/// Keep the factory, proxy and LeanAccount unchanged. Only the Frame instructions are modeled.
-contract ModeledFrameHelper {
-    FrameModel immutable MODEL;
-
-    constructor(FrameModel model) {
-        MODEL = model;
-    }
-
-    fallback(bytes calldata input) external returns (bytes memory) {
-        if (uint8(input[0]) == 4) {
-            MODEL.approve(uint256(bytes32(input[1:33])));
-            return "";
-        }
-        if (uint8(input[0]) == 5) {
-            MODEL.setSelfDelegate(address(uint160(uint256(bytes32(input[1:33])))));
-            return "";
-        }
-        return abi.encode(MODEL.instruction(input));
-    }
-}
 
 contract FrameBootloaderTest is FrameSetup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
@@ -294,7 +273,7 @@ contract FrameBootloaderTest is FrameSetup {
         address sender = factory.getAddress(initial, 0);
 
         _proveHybrid(relay, key);
-        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceWord));
+        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         factory.createAndMigrateWithClaim(initial, 0, address(frames), "", deadline);
         _proveInstallation(sender, address(frames), "");
         vm.expectRevert(_missing(1, leanSphincsProof, keccak256(initial[1].key)));
@@ -307,7 +286,7 @@ contract FrameBootloaderTest is FrameSetup {
         address sender = factory.getAddress(initial, 7);
         address target = address(frames);
         _proveInstallation(sender, target, "");
-        bytes memory missing = _missing(0, SECP256K1_VERIFIER, aliceWord);
+        bytes memory missing = _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash);
         vm.expectRevert(missing);
         factory.createAndMigrateWithClaim(initial, 0, target, "", deadline);
         vm.expectRevert(missing);
@@ -398,7 +377,7 @@ contract FrameBootloaderTest is FrameSetup {
         bytes32 digest = initialImplementation.migrationHash(sender, address(frames), "", deadline);
         bytes memory signature = _ecdsa(aliceKey, digest);
         bytes memory duplicate =
-            abi.encodeWithSelector(Core.DuplicateFrameClaim.selector, SECP256K1_VERIFIER, aliceWord);
+            abi.encodeWithSelector(Core.DuplicateFrameClaim.selector, SECP256K1_VERIFIER, aliceFrameKeyHash);
         _proveEcdsa(aliceKey, 0, _begin(sender));
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
         vm.prank(FRAME_ENTRY_POINT);
@@ -453,7 +432,7 @@ contract FrameBootloaderTest is FrameSetup {
         _proveEcdsa(bobKey, 0, hash);
         _proveLeanSphincs(key, 0, hash);
         vm.prank(sender);
-        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceWord));
+        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         account.setSigners(next);
         _assertSigners(account, initial);
         assertEq(account.updateNonce(), 0);
@@ -476,7 +455,7 @@ contract FrameBootloaderTest is FrameSetup {
         _proveHybrid(sender, key);
         _assertActivationClosed(account, initial, 0, unusedAuthorization);
         _verifyReverts(
-            sender, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob))))
+            sender, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, keccak256(abi.encode(bob)))
         );
 
         _proveEcdsa(bobKey, 0, _proveHybrid(sender, key));

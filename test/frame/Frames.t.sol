@@ -35,15 +35,15 @@ contract ThirdScheme is IVerifier, IFrameVerifier {
     }
 
     function isKey(bytes calldata key) external pure returns (bool) {
-        return key.length == 32;
+        return key.length >= 32 && key.length <= 64;
     }
 
     function verify(bytes calldata, bytes32, bytes calldata) external pure returns (bytes4) {
         return this.verify.selector;
     }
 
-    function frameClaim(bytes calldata key) external view returns (address, bytes32) {
-        return (PROOF_VERIFIER, bytes32(key));
+    function frameClaim(bytes calldata key) external view returns (address, bytes memory) {
+        return (PROOF_VERIFIER, key);
     }
 }
 
@@ -100,12 +100,13 @@ contract FramesTest is FrameSetup {
     function test_verifyFrame_needsTheClaimOfEverySigner() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _frameAccount(_hybridSigners(alice, key));
-        bytes32 ecdsaKey = bytes32(uint256(uint160(alice)));
-        bytes32 leanSphincsKey = keccak256(_publicKey(key));
+        bytes memory ecdsaKey = abi.encode(alice);
+        bytes memory leanSphincsKey = _publicKey(key);
         bytes memory noEcdsa =
-            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, ecdsaKey);
-        bytes memory noLeanSphincs =
-            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 1, leanSphincsProof, leanSphincsKey);
+            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, keccak256(ecdsaKey));
+        bytes memory noLeanSphincs = abi.encodeWithSelector(
+            LeanAccountBase.MissingClaim.selector, 1, leanSphincsProof, keccak256(leanSphincsKey)
+        );
 
         // no PROOF frame at all
         bytes32 sigHash = _begin(address(account));
@@ -168,12 +169,12 @@ contract FramesTest is FrameSetup {
         bytes memory publicKey = _publicKey(key);
         bytes memory signature = key.sign(keccak256("another transaction"), 0);
         vm.expectRevert(invalid);
-        model.proofFrame(leanSphincsProof, keccak256(publicKey), 0, abi.encodePacked(publicKey, signature));
-        // the proof is the public key then the signature: not the signature alone
+        model.proofFrame(leanSphincsProof, publicKey, 0, signature);
+        // Reject the old hashed-key claim with the public key prepended to the proof.
         signature = key.sign(sigHash, 0);
         vm.expectRevert(invalid);
-        model.proofFrame(leanSphincsProof, keccak256(publicKey), 0, signature);
-        model.proofFrame(leanSphincsProof, keccak256(publicKey), 0, abi.encodePacked(publicKey, signature));
+        model.proofFrame(leanSphincsProof, abi.encode(keccak256(publicKey)), 0, abi.encodePacked(publicKey, signature));
+        model.proofFrame(leanSphincsProof, publicKey, 0, signature);
     }
 
     function proveEcdsa(uint256 privateKey, bytes32 message, bytes32 hash) external {
@@ -220,7 +221,7 @@ contract FramesTest is FrameSetup {
             sponsor,
             APPROVE_PAYMENT,
             abi.encodeWithSelector(
-                LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, bytes32(uint256(uint160(bob)))
+                LeanAccountBase.MissingClaim.selector, 0, SECP256K1_VERIFIER, keccak256(abi.encode(bob))
             )
         );
 
@@ -340,7 +341,7 @@ contract FramesTest is FrameSetup {
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
             abi.encodeWithSelector(
-                LeanAccountBase.MissingClaim.selector, 2, SECP256K1_VERIFIER, bytes32(uint256(uint160(guardian)))
+                LeanAccountBase.MissingClaim.selector, 2, SECP256K1_VERIFIER, keccak256(abi.encode(guardian))
             )
         );
     }
@@ -455,24 +456,47 @@ contract FramesTest is FrameSetup {
     /// the code was deployed with; for another, what its verifier says, if it says anything.
     function test_frameClaim() public {
         bytes memory publicKey = abi.encodePacked(bytes18(keccak256("seed")), bytes18(keccak256("root")));
-        (address verifier, bytes32 key) = frameCode.frameClaim(ecdsaVerifier, abi.encodePacked(alice));
+        (address verifier, bytes memory key) = frameCode.frameClaim(ecdsaVerifier, abi.encodePacked(alice));
         assertEq(verifier, SECP256K1_VERIFIER);
-        assertEq(key, bytes32(uint256(uint160(alice))));
+        assertEq(key, abi.encode(alice));
         (verifier, key) = frameCode.frameClaim(leanSphincsVerifier, publicKey);
         assertEq(verifier, leanSphincsProof);
-        assertEq(key, keccak256(publicKey));
+        assertEq(key, publicKey);
 
         address proofVerifier = address(new AcceptsEverything());
         ThirdScheme third = new ThirdScheme(proofVerifier);
         (verifier, key) = frameCode.frameClaim(third, abi.encodePacked(keccak256("a key")));
         assertEq(verifier, proofVerifier);
-        assertEq(key, keccak256("a key"));
+        assertEq(key, abi.encode(keccak256("a key")));
 
         (verifier, key) = frameCode.frameClaim(new NoFrameVerifier(), "a key");
         assertEq(verifier, address(0));
-        assertEq(key, 0);
+        assertEq(key.length, 0);
         (verifier, key) = frameCode.frameClaim(IVerifier(makeAddr("nothing")), "a key");
         assertEq(verifier, address(0));
+    }
+
+    function test_frameKeysMustBeNonzeroAndBetween32And64Bytes() public {
+        address verifier = address(new AcceptsEverything());
+        ThirdScheme third = new ThirdScheme(verifier);
+        IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](1);
+        bytes[3] memory invalid =
+            [bytes.concat(bytes30(0), hex"01"), new bytes(64), bytes.concat(new bytes(64), hex"01")];
+        for (uint256 i; i < invalid.length; ++i) {
+            list[0] = _signer(third, invalid[i]);
+            vm.expectRevert(abi.encodeWithSelector(IPortableAccountCore.InvalidKey.selector, third, invalid[i]));
+            initialImplementation.checkSigners(list);
+        }
+
+        // Keys with equal first words must still be distinguished by their last byte.
+        bytes memory key = bytes.concat(new bytes(63), hex"01");
+        list[0] = _signer(third, key);
+        LeanAccountWith4337 account = _frameAccount(list);
+        _begin(address(account));
+        model.proofFrame(verifier, bytes.concat(new bytes(63), hex"02"), 0, "");
+        _verifyReverts(account, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, verifier, keccak256(key)));
+        model.proofFrame(verifier, key, 0, "");
+        _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
     }
 
     /// An account with a signer of a third scheme: its frame transactions need the claim that scheme names.
@@ -490,9 +514,11 @@ contract FramesTest is FrameSetup {
         _verifyReverts(
             account,
             APPROVE_EXECUTION_AND_PAYMENT,
-            abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, 1, proofVerifier, thirdKey)
+            abi.encodeWithSelector(
+                LeanAccountBase.MissingClaim.selector, 1, proofVerifier, keccak256(abi.encode(thirdKey))
+            )
         );
-        model.proofFrame(proofVerifier, thirdKey, 0, "");
+        model.proofFrame(proofVerifier, abi.encode(thirdKey), 0, "");
         _verify(account, APPROVE_EXECUTION_AND_PAYMENT);
         assertTrue(model.senderApproved());
     }

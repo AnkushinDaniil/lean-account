@@ -8,8 +8,8 @@ import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 
 /// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts. The model
 ///         runs PROOF verifiers, answers frame queries, records approvals and tracks pending delegations.
-/// @dev    Tests supply the signature hash and previous frame status. This omits wire encoding,
-///         gas accounting, fee settlement and client enforcement of the proof execution environment.
+/// @dev    Tests supply the signature hash and previous frame status. This models 32-byte messages and
+///         omits transaction encoding, gas accounting, fee settlement and the proof execution environment.
 contract FrameModel {
     uint256 constant APPROVE_PAYMENT = 1;
     uint256 constant APPROVE_EXECUTION = 2;
@@ -45,14 +45,20 @@ contract FrameModel {
         (allowedScope, senderApproved, payer) = (0, false, address(0));
     }
 
+    function _claim(bytes memory key, bytes32 message) private pure returns (bytes memory) {
+        return abi.encodePacked(uint8(key.length), uint8(32), key, message);
+    }
+
     /// A PROOF frame. A zero `message` stands for the signature hash.
-    function proofFrame(address verifier, bytes32 key, bytes32 message, bytes calldata proof) external {
-        require(key != 0, Invalid("the key of a claim is not zero"));
+    function proofFrame(address verifier, bytes calldata key, bytes32 message, bytes calldata proof) external {
+        require(key.length >= 32 && key.length <= 64, Invalid("invalid claim key length"));
+        require(keccak256(key) != keccak256(new bytes(key.length)), Invalid("the key of a claim is not zero"));
         if (message == 0) message = sigHash;
         require(verifier.code.length != 0, Invalid("an account without code is not a verifier"));
-        (bool holds,) = verifier.staticcall(abi.encodePacked(key, message, proof));
+        bytes memory claim = _claim(key, message);
+        (bool holds,) = verifier.staticcall(bytes.concat(claim, proof));
         require(holds, Invalid("a claim does not hold"));
-        claims[keccak256(abi.encode(transaction, verifier, key, message))] = true;
+        claims[keccak256(abi.encode(transaction, verifier, claim))] = true;
         verifyIndex++;
     }
 
@@ -72,8 +78,8 @@ contract FrameModel {
             if (param == 0x0a) return bytes32(currentIndex);
         }
         if (op == 3) {
-            (address verifier, bytes32 key, bytes32 message) = abi.decode(input[1:], (address, bytes32, bytes32));
-            return hasClaim(verifier, key, message) ? bytes32(uint256(1)) : bytes32(0);
+            // HASCLAIM compares the entire verifier word and the exact claim bytes, including both lengths.
+            return claims[keccak256(abi.encode(transaction, param, input[33:]))] ? bytes32(uint256(1)) : bytes32(0);
         }
         uint256 index = uint256(bytes32(input[33:65]));
         if (op == 2 && index == verifyIndex && param == 6) return bytes32(allowedScope);
@@ -90,9 +96,9 @@ contract FrameModel {
         allowedScope = flags & 3;
     }
 
-    /// HASCLAIM.
-    function hasClaim(address verifier, bytes32 key, bytes32 message) public view returns (bool) {
-        return claims[keccak256(abi.encode(transaction, verifier, key, message))];
+    /// HASCLAIM. A zero message in a query is literal.
+    function hasClaim(address verifier, bytes memory key, bytes32 message) public view returns (bool) {
+        return claims[keccak256(abi.encode(transaction, verifier, _claim(key, message)))];
     }
 
     /// SETSELFDELEGATE of EIP-7851, by the account (the caller): records the delegation the account will have when
@@ -127,6 +133,27 @@ contract FrameModel {
             payer = target;
         }
         if (scope & APPROVE_EXECUTION != 0) senderApproved = true;
+    }
+}
+
+/// Keep the factory, proxy and LeanAccount unchanged. Only the Frame instructions are modeled.
+contract ModeledFrameHelper {
+    FrameModel immutable MODEL;
+
+    constructor(FrameModel model) {
+        MODEL = model;
+    }
+
+    fallback(bytes calldata input) external returns (bytes memory) {
+        if (uint8(input[0]) == 4) {
+            MODEL.approve(uint256(bytes32(input[1:33])));
+            return "";
+        }
+        if (uint8(input[0]) == 5) {
+            MODEL.setSelfDelegate(address(uint160(uint256(bytes32(input[1:33])))));
+            return "";
+        }
+        return abi.encode(MODEL.instruction(input));
     }
 }
 
@@ -178,20 +205,19 @@ contract LeanAccountWith4337Harness is LeanAccountWith4337 {
 }
 
 /// @notice `SECP256K1_VERIFIER` of EIP-8141, as its `secp256k1_verifier` defines it: the input is
-///         `key (32 bytes) || msg (32) || v (1) || r (32) || s (32)`, v the recovery id, 0 or 1, r and s canonical
-///         with s in the lower half, and the key the signer's address in a word. The protocol evaluates it
-///         natively in a PROOF frame, and it halts on any other call; here it is a contract that reverts when
-///         the signature is not valid, for the model to call.
+///         `0x2020 || key (32 bytes) || msg (32) || v (1) || r (32) || s (32)`. The signer's address is
+///         left-padded to 32 bytes, v is the recovery id (0 or 1), and r and s are canonical with low s.
+///         The model substitutes a contract for the native PROOF verifier and reverts on invalid signatures.
 contract Secp256k1VerifierModel {
     uint256 constant N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141;
 
     fallback() external {
-        require(msg.data.length == 129);
-        bytes32 key = bytes32(msg.data[0:32]);
-        bytes32 message = bytes32(msg.data[32:64]);
-        uint8 v = uint8(msg.data[64]);
-        uint256 r = uint256(bytes32(msg.data[65:97]));
-        uint256 s = uint256(bytes32(msg.data[97:129]));
+        require(msg.data.length == 131 && bytes2(msg.data[:2]) == hex"2020");
+        bytes32 key = bytes32(msg.data[2:34]);
+        bytes32 message = bytes32(msg.data[34:66]);
+        uint8 v = uint8(msg.data[66]);
+        uint256 r = uint256(bytes32(msg.data[67:99]));
+        uint256 s = uint256(bytes32(msg.data[99:131]));
         require(v <= 1 && 0 < r && r < N && 0 < s && s <= N / 2);
         address signer = ecrecover(message, v + 27, bytes32(r), bytes32(s));
         require(signer != address(0) && key == bytes32(uint256(uint160(signer))));
