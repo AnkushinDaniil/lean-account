@@ -208,8 +208,9 @@ Deploy the same verifiers, Frame helper and `UniversalAccountFactory` through th
 deterministic deployer with the same salt. Pin the build, including compiler settings, metadata and dependencies.
 The address commits to the verifier addresses, key encodings and order. Both default EVM adapters have
 new addresses after the gas estimation fix. Substituting them changes the salt even for the same key bytes
-and deployment index. The shared validation code also changes the deterministic factory and implementation
-addresses and the proxy init code hash. Keep the original factory and verifier addresses for existing predictions.
+and deployment index. Changes to shared validation, including ERC-1271 support, change the deterministic
+factory and implementation addresses and the proxy init code hash. Keep the original factory and verifier
+addresses for existing predictions.
 Wallets using boolean verifiers must transition to ERC-7913 records before relying on this release's signature validation.
 The chain ID, wallet choice, setup data, payer and transport are absent from the creation inputs.
 
@@ -238,7 +239,7 @@ and keeping just the leanSPHINCS entry. The address, original CREATE2 salt and i
 `updateNonce()` and the ERC-7201 layout at `leanaccount.storage.LeanAccount`. Each entry is a verifier address and key bytes.
 The ordered list must be nonempty and every signer is required. Both wallets can select other
 schemes, including a single PQ key. Losing any required key blocks authorized rotation and migration.
-There is no threshold recovery or ERC-1271 message validation.
+There is no threshold recovery.
 
 [`PortableAccountCore`](src/PortableAccountCore.sol) implements the common migration procedure.
 
@@ -268,6 +269,24 @@ Each Frames signer adapter must map its key to a unique native claim via
 The checks cannot prove the adapter authenticates the same key on both paths or that a native verifier is active.
 Use trusted adapters. `hybridSigners` and `leanSphincsSigners` also work for generic creation, rotations
 and EOA initialization.
+
+### ERC-1271 message signatures
+
+Both wallets support [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) through `LeanAccountBase`.
+This is optional for other portable wallets. Verification works in an ordinary `eth_call` without Frames
+or an EntryPoint. Each signer needs a callable ERC-7913 verifier. A Frames claim alone is insufficient.
+
+1. The wallet calls `account.messageHash(hash)` with the application's original `bytes32` hash.
+   Every current signer signs the returned digest. Pack each inline proof in `signers()` order
+   with its two-byte big-endian length, as in [ERC-4337](#erc-4337).
+2. The app calls `account.isValidSignature(hash, signature)` with the **original** hash.
+   Success returns `0x1626ba7e`. Missing or invalid proofs return `0xffffffff`.
+
+The draft uses the EIP-712 type `AccountMessage(address implementation,uint256 updateNonce,bytes32 hash)`
+with domain name `LeanAccount`, version `1`, the chain ID and the account address as `verifyingContract`.
+The caller can be a verification helper. Apps must include their own replay protection in the original hash.
+Ordinary payments leave messages valid. Rotation or migration invalidates them, even after returning to
+the same keys and implementation. A reverted update preserves them.
 
 ### Atomic rotation and migration
 
