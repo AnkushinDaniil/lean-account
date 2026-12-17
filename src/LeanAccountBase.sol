@@ -16,8 +16,7 @@ import {SignerValidation} from "./libraries/SignerValidation.sol";
 abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, IERC1271, TokenCallbackHandler {
     bytes32 internal constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-    bytes32 private constant MESSAGE_TYPEHASH =
-        keccak256("AccountMessage(address implementation,uint256 updateNonce,bytes32 hash)");
+    bytes32 private constant MESSAGE_TYPEHASH = keccak256("AccountMessage(bytes32 hash)");
 
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
     uint256 private constant TXPARAM_SIG_HASH = 0x08;
@@ -44,11 +43,10 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         frameHelper = frameHelper_;
     }
 
-    /// @notice EIP-712 digest to sign for the application's original ERC-1271 hash.
-    /// @dev A rotation or migration invalidates outstanding messages. Any caller may verify them.
+    /// @notice Digest every signer signs for an ERC-1271 application hash at this account.
+    /// @dev The digest binds the account and chain. Validation always uses the current signers.
     function messageHash(bytes32 hash) public view returns (bytes32) {
-        bytes32 message = keccak256(abi.encode(MESSAGE_TYPEHASH, IMPLEMENTATION, updateNonce(), hash));
-        return _typedDataHash(address(this), message);
+        return _typedDataHash(address(this), keccak256(abi.encode(MESSAGE_TYPEHASH, hash)));
     }
 
     /// @notice Verify inline ERC-7913 proofs, or exactly 0x01 for native claims over the same digest.

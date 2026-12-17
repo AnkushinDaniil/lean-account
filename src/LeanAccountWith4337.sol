@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
+import {IAccount} from "account-abstraction/interfaces/IAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {ERC7821} from "@openzeppelin/contracts/account/extensions/draft-ERC7821.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
 import {IExecution4337} from "./interfaces/IExecution4337.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
@@ -12,7 +14,7 @@ import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
-contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
+contract LeanAccountWith4337 is LeanAccountBase, IAccount, ERC7821, IExecution4337 {
     using TransientSlot for *;
 
     bytes3 private constant ECDSA_DISABLED_PREFIX = 0xef0101;
@@ -38,6 +40,7 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
     IEntryPoint private immutable ENTRY_POINT;
     address private immutable SENDER_CREATOR;
 
+    error NotFromEntryPoint(address msgSender, address entity, address entryPoint);
     error NotInitializer();
     error FramesInitializationRequired();
     error InvalidProof();
@@ -82,8 +85,23 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         return _typedDataHash(account, message);
     }
 
-    function entryPoint() public view override returns (IEntryPoint) {
+    function entryPoint() public view returns (IEntryPoint) {
         return ENTRY_POINT;
+    }
+
+    function _requireFromEntryPoint() internal view {
+        require(msg.sender == address(ENTRY_POINT), NotFromEntryPoint(msg.sender, address(this), address(ENTRY_POINT)));
+    }
+
+    /// @inheritdoc IAccount
+    function validateUserOp(PackedUserOperation calldata op, bytes32 userOpHash, uint256 missingAccountFunds)
+        external
+        returns (uint256 validationData)
+    {
+        _requireFromEntryPoint();
+        validationData = _validateSignature(op, userOpHash);
+        // The EntryPoint checks the nonce and enforces the prefund.
+        if (missingAccountFunds != 0) LowLevelCall.callNoReturn(msg.sender, missingAccountFunds, "");
     }
 
     /// @notice Prove possession of a proposed signer list without adding the proofs to a UserOperation.
@@ -167,9 +185,13 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         if (msg.sender != address(ENTRY_POINT)) super._authorizeMigration();
     }
 
+    /// @dev The EntryPoint authenticates the UserOperation before the ERC-7821 batch runs.
+    function _erc7821AuthorizedExecutor(address caller, bytes32, bytes calldata) internal view override returns (bool) {
+        return caller == address(ENTRY_POINT);
+    }
+
     function supportsExecution4337(address caller, bytes4 selector) external view returns (bool) {
-        return caller == address(ENTRY_POINT)
-            && (selector == BaseAccount.execute.selector || selector == BaseAccount.executeBatch.selector);
+        return caller == address(ENTRY_POINT) && selector == ERC7821.execute.selector;
     }
 
     /// @notice Call on the source implementation with the current nonce and ordered list.
@@ -189,11 +211,7 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
 
     /// @dev BL01 || uint32(update.length) || update || length-prefixed signatures.
     ///      Authenticate every byte before decoding the optional rotation or writing any state.
-    function _validateSignature(PackedUserOperation calldata op, bytes32 userOpHash)
-        internal
-        override
-        returns (uint256)
-    {
+    function _validateSignature(PackedUserOperation calldata op, bytes32 userOpHash) internal returns (uint256) {
         bytes calldata sig = op.signature;
         Signer[] memory current = _signers();
         if (sig.length >= 4 && bytes4(sig[:4]) == UPDATE_VERSION) {

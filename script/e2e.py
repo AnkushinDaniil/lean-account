@@ -46,6 +46,7 @@ BUNDLER = os.environ.get("BUNDLER_URL")
 ECDSA = "0x0DdB9b0137405910e5f69682EC0b275e73acbafc"
 LEAN_SPHINCS = "0x7866f1D939bCb0FD32e61762aE7f99090E32B5E0"
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+BATCH_MODE = "0x01" + "00" * 31  # ERC-7821 atomic batch without opData
 USER_OPERATION_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
 GWEI = 10**9
 
@@ -219,6 +220,8 @@ def send(account, what, call_data, verification_gas, call_gas, both, update=b"")
 
 
 def main():
+    if call(IMPLEMENTATION, "supportsExecutionMode(bytes32)(bool)", BATCH_MODE) != "true":
+        sys.exit("the wallet does not support ERC-7821 batches without opData")
     account = Account()
     funder = cast("wallet", "address", "--private-key", FUNDER_KEY)
     print("account %s at index %s (ECDSA key %s, leanSphincs key 0x%s)" %
@@ -237,7 +240,8 @@ def main():
         print("funded with 0.003 ether")
 
     recipient = os.environ.get("RECIPIENT") or funder
-    pay = cast("calldata", "execute(address,uint256,bytes)", recipient, "100000000000000", "0x")
+    calls = cast("abi-encode", "batch((address,uint256,bytes)[])", "[(%s,100000000000000,0x)]" % recipient)
+    pay = cast("calldata", "execute(bytes32,bytes)", BATCH_MODE, calls)
     if account.signer_count() == 2:
         send(account, "2. a payment of 0.0001 ether, with both signatures", pay, 400_000, 150_000, True)
         signers = "[(%s,0x%s)]" % (LEAN_SPHINCS, account.pk.hex())
