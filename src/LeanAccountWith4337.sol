@@ -157,7 +157,7 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         internal
         view
         override
-        returns (address frameVerifier, bytes32 frameKey)
+        returns (address frameVerifier, bytes memory frameKey)
     {
         (frameVerifier, frameKey) = super._checkKey(verifier, key);
         require(verifier.isKey(key), InvalidKey(verifier, key));

@@ -43,8 +43,8 @@ IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is
 DEPLOYMENT_NONCE = os.environ.get("DEPLOYMENT_NONCE", "0")
 BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
-ECDSA = "0xA6b86020C152cD8a5AEB81c599b3d6993E1B2c11"
-LEAN_SPHINCS = "0x67c3c9Cd3BcEBE23660B1cff2899E2b4557b6D87"
+ECDSA = "0x0DdB9b0137405910e5f69682EC0b275e73acbafc"
+LEAN_SPHINCS = "0x7866f1D939bCb0FD32e61762aE7f99090E32B5E0"
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
 USER_OPERATION_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
 GWEI = 10**9

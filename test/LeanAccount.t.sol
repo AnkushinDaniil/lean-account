@@ -31,8 +31,8 @@ contract RevertingVerifier is IVerifier, IFrameVerifier {
         revert("the second verifier was called");
     }
 
-    function frameClaim(bytes calldata) external pure returns (address, bytes32) {
-        return (address(0x81a3), bytes32(uint256(1)));
+    function frameClaim(bytes calldata) external pure returns (address, bytes memory) {
+        return (address(0x81a3), abi.encode(uint256(1)));
     }
 }
 

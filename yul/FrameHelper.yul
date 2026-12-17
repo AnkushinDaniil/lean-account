@@ -1,20 +1,19 @@
 /// The instructions of EIP-8141 that the frame accounts need, and SETSELFDELEGATE of EIP-7851, one per call.
-/// Solidity cannot emit them (`verbatim` exists in standalone Yul only), so an account reaches this code by
-/// DELEGATECALL: ADDRESS stays the account, which APPROVE requires and which SETSELFDELEGATE acts on. It has no
-/// logic of its own, no storage, no call and no value.
+/// Solidity cannot emit them (`verbatim` exists in standalone Yul only). APPROVE and SETSELFDELEGATE need
+/// DELEGATECALL to preserve the account's ADDRESS. HASCLAIM can also run through STATICCALL.
 ///
 /// Operand orders, from the top of the stack:
 ///   TXPARAM (0xb0): param
 ///   FRAMEPARAM (0xb3): frameIndex, param
-///   HASCLAIM (0xb4): verifier, key, msg
+///   HASCLAIM (0xb4): verifier, offset, length
 ///   APPROVE (0xaa): offset, length, scope
 ///   SETSELFDELEGATE (0xa7): delegate_address; it records the pending delegate and ends the call
 /// The first argument of a `verbatim` is the top of the stack.
 ///
-/// calldata: op (1 byte) || a (32) || b (32) || c (32)
+/// calldata: op (1 byte) || a (32) || optional b (32) or claim (keyLen || msgLen || key || msg)
 ///   0x01  TXPARAM(a)                                    -> 32 bytes
 ///   0x02  FRAMEPARAM(param = a, frameIndex = b)         -> 32 bytes
-///   0x03  HASCLAIM(verifier = a, key = b, msg = c)      -> 32 bytes
+///   0x03  HASCLAIM(verifier = a, offset = 0, length = claim length) -> 32 bytes
 ///   0x04  APPROVE(offset = 0, length = 0, scope = a)    exits this call successfully, with no data
 ///   0x05  SETSELFDELEGATE(delegate_address = a)         exits this call successfully, with no data
 /// Anything else reverts. Outside a frame transaction the instructions of EIP-8141 halt, and so does the call;
@@ -37,7 +36,10 @@ object "FrameHelper" {
                 return(0, 32)
             }
             case 3 {
-                mstore(0, verbatim_3i_1o(hex"b4", a, calldataload(33), calldataload(65)))
+                if lt(calldatasize(), 33) { revert(0, 0) }
+                let length := sub(calldatasize(), 33)
+                calldatacopy(0, 33, length)
+                mstore(0, verbatim_3i_1o(hex"b4", a, 0, length))
                 return(0, 32)
             }
             case 4 {

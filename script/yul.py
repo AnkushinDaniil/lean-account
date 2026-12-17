@@ -6,13 +6,13 @@
 
 and src/libraries/FrameCode.sol, with their creation code for deployment and the helper's runtime for comparison.
 
-A PROOF frame calls its verifier in the pure context of EIP-8141, on `key || msg || proof`: the verifier may call
-no other contract, and it rejects a proof by reverting (what it returns is not read). Upstream's verifier,
+A PROOF frame calls its verifier in the pure context of EIP-8141, on `keyLen || msgLen || key || msg || proof`.
+The verifier rejects a proof by reverting (what it returns is not read). Upstream's verifier,
 lib/lean-sphincs/evm/src/LeanSphincs.sol, takes ABI arguments and returns false, so it cannot be that verifier,
 and no contract can ask it. LeanSphincsProof is the same code: the assembly of that file, copied, with
 
-    its input      key (32 bytes) || msg (32) || P (18) || root (18) || signature (5,646), and nothing else,
-                   where key = keccak256(P || root); the message signed is msg || 0x00000000
+    its input      0x2420 || P (18) || root (18) || msg (32) || signature (5,646), and nothing else,
+                   where the message signed is msg || 0x00000000
     its rejections `revert(0, 0)` in the place of each `return` of false
 
 The copy is made from the file whose SHA-256 is pinned below, and fails on any other. The tests compare the two
@@ -41,7 +41,7 @@ FRAME_CODE = "src/libraries/FrameCode.sol"
 UPSTREAM = "lib/lean-sphincs/evm/src/LeanSphincs.sol"
 UPSTREAM_SHA256 = "14f995ed9b5671a00c65781442a3e3b9907699c2b613ade9083929585a9beff0"
 N, SIGNATURE = 18, 5646
-INPUT = 64 + 2 * N + SIGNATURE      # key || msg || P || root || signature
+INPUT = 2 + 2 * N + 32 + SIGNATURE  # keyLen || msgLen || P || root || msg || signature
 MASK = "0x" + "ff" * N + "00" * (32 - N)
 
 HEAD = """/// leanSphincs as the verifier of a PROOF frame (EIP-8141, pure context).
@@ -49,9 +49,9 @@ HEAD = """/// leanSphincs as the verifier of a PROOF frame (EIP-8141, pure conte
 /// (SHA-256 of that file: %s.)
 /// The functions and the verification are that file's, unchanged; only the input and the rejections differ.
 ///
-/// calldata: key (32 bytes) || msg (32) || P (18) || root (18) || signature (%d): %d bytes, and nothing else.
-/// The claim holds, and the call succeeds with no data, if key = keccak256(P || root) and the signature is a
-/// leanSphincs signature of the 36-byte message msg || 0x00000000 under the public key P || root. Anything else
+/// calldata: 0x2420 || P (18) || root (18) || msg (32) || signature (%d): %d bytes, and nothing else.
+/// The claim holds, and the call succeeds with no data, for a leanSphincs signature of the 36-byte
+/// message msg || 0x00000000 under the nonzero public key P || root. Anything else
 /// reverts. No storage, no call, no instruction that reads the context, the block or the transaction.
 object "LeanSphincsProof" {
     code {
@@ -61,15 +61,15 @@ object "LeanSphincsProof" {
     object "runtime" {
         code {
             if iszero(eq(calldatasize(), %d)) { revert(0, 0) }
-            calldatacopy(0, 64, %d)
-            if iszero(eq(keccak256(0, %d), calldataload(0))) { revert(0, 0) }
+            if iszero(eq(shr(240, calldataload(0)), 0x2420)) { revert(0, 0) }
             // the halves of the public key, each at the start of its word; the message, whose bytes 32 to 35 are zero
-            let P := and(calldataload(64), %s)
+            let P := and(calldataload(2), %s)
             let root := and(calldataload(%d), %s)
-            let m0 := calldataload(32)
+            if iszero(or(P, root)) { revert(0, 0) }
+            let m0 := calldataload(%d)
             let m1 := 0
 
-""" % (UPSTREAM_SHA256, SIGNATURE, INPUT, INPUT, 2 * N, 2 * N, MASK, 64 + N, MASK)
+""" % (UPSTREAM_SHA256, SIGNATURE, INPUT, INPUT, MASK, 2 + N, MASK, 2 + 2 * N)
 
 TAIL = """        }
     }
@@ -91,9 +91,9 @@ def proof_verifier():
     closing = "        }\n    }\n}\n"
     assert text.count(opening) == 1 and text.endswith(closing)
     body = text[text.index(opening) + len(opening):-len(closing)]
-    # the signature: the bytes after key, msg, P and root
+    # the signature follows the two lengths, P, root and msg
     body = replace(body, "            if iszero(eq(sig.length, %d)) { mstore(0, 0) return(0, 32) }\n" % SIGNATURE, "", 1)
-    # its offset, 100, is written as the calldata size less its length: with a literal, the optimizer makes a copy of
+    # its offset, 70, is written as the calldata size less its length: with a literal, the optimizer makes a copy of
     # each function per call (16 of `fors`), and the code is twice as large
     body = replace(body, "let p := sig.offset\n", "let p := sub(calldatasize(), %d)\n" % SIGNATURE, 1)
     # the rejections: a revert where upstream returns false

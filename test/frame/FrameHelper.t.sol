@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FrameCode} from "../../src/libraries/FrameCode.sol";
 
 /// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the
-/// runtime the accounts will reach by DELEGATECALL is executed here by an interpreter of the few instructions they
+/// runtime the accounts will reach is executed here by an interpreter of the few instructions they
 /// use, which stops on any other. It records the one instruction of EIP-8141 a call executes and its operands as
 /// they are on the stack, and that is what the tests check: the right instruction, with its operands in the
 /// order of the EIPs.
@@ -21,6 +21,7 @@ contract FrameHelperTest is Test {
         bytes returned;
         uint256 instruction; // the instruction of EIP-8141 executed (at most one), or 0
         uint256[] operands; // its operands, from the top of the stack
+        bytes claim; // the exact memory slice HASCLAIM reads
         uint256 pushed; // what it pushed
     }
 
@@ -35,7 +36,7 @@ contract FrameHelperTest is Test {
         bytes memory code = FrameCode.FRAME_HELPER_RUNTIME;
         uint256[] memory stack = new uint256[](16);
         uint256 top = 0; // the number of items
-        bytes memory memory_ = new bytes(64);
+        bytes memory memory_ = new bytes(64 + data.length);
         uint256 pc = 0;
         for (uint256 steps = 0; steps < 200; steps++) {
             uint256 op = uint8(code[pc++]);
@@ -48,15 +49,36 @@ contract FrameHelperTest is Test {
                 stack[top++] = uint8(code[pc++]);
             } else if (op == 0x35) {
                 stack[top - 1] = _word(data, stack[top - 1]);
+            } else if (op == 0x36) {
+                stack[top++] = data.length;
+            } else if (op == 0x37) {
+                // CALLDATACOPY: destination on top, then source and length
+                uint256 destination = stack[--top];
+                uint256 source = stack[--top];
+                uint256 length = stack[--top];
+                for (uint256 i = 0; i < length; ++i) {
+                    memory_[destination + i] = source + i < data.length ? data[source + i] : bytes1(0);
+                }
+            } else if (op == 0x01) {
+                unchecked {
+                    stack[top - 2] += stack[top - 1];
+                }
+                top--;
+            } else if (op == 0x10) {
+                stack[top - 2] = stack[top - 1] < stack[top - 2] ? 1 : 0;
+                top--;
+            } else if (op == 0x19) {
+                stack[top - 1] = ~stack[top - 1];
             } else if (op == 0x1c) {
                 // SHR: shift on top, value below
                 stack[top - 2] = stack[top - 2] >> stack[top - 1];
                 top--;
-            } else if (op == 0x80) {
-                stack[top] = stack[top - 1];
+            } else if (op >= 0x80 && op <= 0x83) {
+                stack[top] = stack[top - (op - 0x7f)];
                 top++;
-            } else if (op == 0x90) {
-                (stack[top - 1], stack[top - 2]) = (stack[top - 2], stack[top - 1]);
+            } else if (op == 0x90 || op == 0x91) {
+                uint256 other = top - (op - 0x8e);
+                (stack[top - 1], stack[other]) = (stack[other], stack[top - 1]);
             } else if (op == 0x50) {
                 top--;
             } else if (op == 0x14) {
@@ -97,6 +119,12 @@ contract FrameHelperTest is Test {
                     run.operands[i] = stack[top - 1 - i];
                 }
                 top -= inputs;
+                if (op == HASCLAIM) {
+                    run.claim = new bytes(run.operands[2]);
+                    for (uint256 i = 0; i < run.claim.length; ++i) {
+                        run.claim[i] = memory_[run.operands[1] + i];
+                    }
+                }
                 if (op == APPROVE) {
                     // it ends the call successfully, with the memory [offset, offset + length) as its data
                     require(run.operands[0] == 0 && run.operands[1] == 0, "APPROVE with data");
@@ -140,15 +168,27 @@ contract FrameHelperTest is Test {
         assertEq(run.returned, abi.encode(answer));
     }
 
-    /// 0x03: HASCLAIM, the verifier on top of the stack, then the key, then the message.
-    function testFuzz_hasClaim(uint256 verifier, uint256 key, uint256 message, uint256 answer) public pure {
-        Run memory run = _run(_call(3, verifier, key, message), answer);
+    /// 0x03: HASCLAIM reads the two length bytes, the full key and the message from memory.
+    function testFuzz_hasClaim(uint256 verifier, uint8 size, bytes32 message, uint256 answer) public pure {
+        bytes memory key = new bytes(32 + size % 33);
+        for (uint256 i = 0; i < key.length; ++i) {
+            key[i] = bytes1(uint8(i + 1));
+        }
+        bytes memory claim = abi.encodePacked(uint8(key.length), uint8(32), key, message);
+        Run memory run = _run(abi.encodePacked(hex"03", verifier, claim), answer);
         assertTrue(run.success);
         assertEq(run.instruction, HASCLAIM);
         assertEq(run.operands[0], verifier, "the verifier, on top");
-        assertEq(run.operands[1], key, "the key");
-        assertEq(run.operands[2], message, "the message");
+        assertEq(run.operands[1], 0, "claim offset");
+        assertEq(run.operands[2], claim.length, "claim length");
+        assertEq(run.claim, claim);
         assertEq(run.returned, abi.encode(answer));
+    }
+
+    function test_truncatedHasClaimRevertsBeforeCopying() public pure {
+        Run memory run = _run(abi.encodePacked(hex"03", bytes31(0)), 1);
+        assertFalse(run.success);
+        assertEq(run.instruction, 0);
     }
 
     /// 0x04: APPROVE(offset 0, length 0, scope), which ends the call with no data.
@@ -202,8 +242,32 @@ contract FrameHelperTest is Test {
         assertEq(count[HASCLAIM], 1);
         assertEq(count[APPROVE], 1);
         assertEq(count[SETSELFDELEGATE], 1);
-        // STOP PUSH0 PUSH1 CALLDATALOAD SHR DUP1 SWAP1 POP EQ JUMPI JUMPDEST MSTORE RETURN REVERT
-        uint8[14] memory others = [0x00, 0x5f, 0x60, 0x35, 0x1c, 0x80, 0x90, 0x50, 0x14, 0x57, 0x5b, 0x52, 0xf3, 0xfd];
+        // STOP ADD LT EQ NOT SHR CALLDATALOAD CALLDATASIZE CALLDATACOPY POP MSTORE JUMPI JUMPDEST
+        // PUSH0 PUSH1 DUP1 DUP3 DUP4 SWAP1 SWAP2 RETURN REVERT
+        uint8[22] memory others = [
+            0x00,
+            0x01,
+            0x10,
+            0x14,
+            0x19,
+            0x1c,
+            0x35,
+            0x36,
+            0x37,
+            0x50,
+            0x52,
+            0x57,
+            0x5b,
+            0x5f,
+            0x60,
+            0x80,
+            0x82,
+            0x83,
+            0x90,
+            0x91,
+            0xf3,
+            0xfd
+        ];
         uint256 total = 5;
         for (uint256 i = 0; i < others.length; i++) {
             total += count[others[i]];

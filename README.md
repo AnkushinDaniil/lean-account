@@ -186,8 +186,8 @@ leanSPHINCS EVM verifier. Clients constructing the list themselves should make t
 
 | Signer | EVM verifier address | Key bytes | Frames proof verifier |
 | --- | --- | --- | --- |
-| [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0xA6b86020C152cD8a5AEB81c599b3d6993E1B2c11` | 20-byte nonzero address | `0x81a1` |
-| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0x67c3c9Cd3BcEBE23660B1cff2899E2b4557b6D87` | `bytes18 pkSeed` followed by `bytes18 pkRoot`, with a nonzero root | `0x81a3` |
+| [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0x0DdB9b0137405910e5f69682EC0b275e73acbafc` | 20-byte nonzero address | `0x81a1` |
+| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0x7866f1D939bCb0FD32e61762aE7f99090E32B5E0` | `bytes18 pkSeed` followed by `bytes18 pkRoot`, with a nonzero root | `0x81a3` |
 
 The [CREATE2](https://eips.ethereum.org/EIPS/eip-1014) address commits to the ordered list and index in
 the salt. The proxy constructor always receives the shared implementation and empty initialization data.
@@ -206,11 +206,12 @@ address account = Create2.computeAddress(salt, hash, address(factory));
 when the factory address and proxy init code (including the initial implementation address) match.
 Deploy the same verifiers, Frame helper and `UniversalAccountFactory` through the same
 deterministic deployer with the same salt. Pin the build, including compiler settings, metadata and dependencies.
-The address commits to the verifier addresses, key encodings and order. Both default EVM adapters have
-new addresses after the gas estimation fix. Substituting them changes the salt even for the same key bytes
-and deployment index. Changes to shared validation, including ERC-1271 support, change the deterministic
-factory and implementation addresses and the proxy init code hash. Keep the original factory and verifier
-addresses for existing predictions.
+The address commits to the verifier addresses, key encodings and order. Both default adapters now return
+variable-length claim keys and have new addresses. Substituting them changes the salt even for the same
+key bytes and deployment index. The new Frame helper and shared account code also change the deterministic
+factory and implementation addresses and the proxy init code hash. **Keep the original factory and verifier
+addresses for existing predictions.** Adapters returning the old fixed `bytes32` claim key cannot be used
+for Frames with this version. Both new wallet implementations reject those adapters in `checkSigners`.
 Wallets using boolean verifiers must transition to ERC-7913 records before relying on this release's signature validation.
 The chain ID, wallet choice, setup data, payer and transport are absent from the creation inputs.
 
@@ -273,14 +274,23 @@ and EOA initialization.
 ### ERC-1271 message signatures
 
 Both wallets support [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) through `LeanAccountBase`.
-This is optional for other portable wallets. Verification works in an ordinary `eth_call` without Frames
-or an EntryPoint. Each signer needs a callable ERC-7913 verifier. A Frames claim alone is insufficient.
+This is optional for other portable wallets. Every current signer signs `account.messageHash(hash)`.
+The app calls `account.isValidSignature(hash, signature)` with the **original** application hash.
 
-1. The wallet calls `account.messageHash(hash)` with the application's original `bytes32` hash.
-   Every current signer signs the returned digest. Pack each inline proof in `signers()` order
-   with its two-byte big-endian length, as in [ERC-4337](#erc-4337).
-2. The app calls `account.isValidSignature(hash, signature)` with the **original** hash.
-   Success returns `0x1626ba7e`. Missing or invalid proofs return `0xffffffff`.
+| Mode | `signature` | How the account verifies it |
+| --- | --- | --- |
+| Inline (default) | Each proof with its two-byte big-endian length, in `signers()` order | Calls every ERC-7913 verifier. Works in an ordinary `eth_call` without Frames or an EntryPoint. |
+| Frames | Exactly `0x01` | Checks one distinct native claim per signer over the same wrapped digest in this transaction. |
+
+For example, a filler can verify an order inline offchain, then submit the same signatures in
+[`PROOF` frames](#frames) with the wrapped digest as the explicit message. Convert inline ECDSA
+`r || s || v` to `(v - 27) || r || s` and reuse the leanSPHINCS signature unchanged.
+Each settlement check can then pass `0x01`. The sender's transaction proof alone cannot authorize an order.
+Checking a message neither approves execution nor pays fees. Signers with only a Frames adapter
+cannot verify inline.
+
+Success returns `0x1626ba7e`. Missing or invalid proofs return `0xffffffff`. Outside Frames, the marker
+returns failure through a gas-limited helper call. It never falls back to inline verification.
 
 The draft uses the EIP-712 type `AccountMessage(address implementation,uint256 updateNonce,bytes32 hash)`
 with domain name `LeanAccount`, version `1`, the chain ID and the account address as `verifyingContract`.
@@ -447,16 +457,24 @@ execution-time migration route because `SETSELFDELEGATE` takes effect at the end
 
 ### Frames
 
+This implementation targets the [December 17 EIP-8141 draft](https://github.com/ethereum/EIPs/blob/17e50434e1fa956e166e6904da52d7d704b8ed87/EIPS/eip-8141.md).
+The helper passes `HASCLAIM(verifier, offset, length)` a memory slice containing
+`uint8(key.length) || uint8(32) || key || digest`. The adapter supplies a nonzero 32–64 byte claim key.
+Both native schemes use 32-byte messages. Claim errors identify the key by its Keccak-256 hash.
+
 A `PROOF` frame proves a `(verifier, key, message)` claim. For an operation, its zero message selects the
 canonical transaction signing hash. `verifyFrame()` checks `HASCLAIM` for every active signer against that hash
 and calls `APPROVE` for the scope requested by the frame. The protocol then executes the `SENDER` frames as the
 account. The account adapters define which claims to check through
 [`IFrameVerifier`](src/interfaces/IFrameVerifier.sol).
 
-The ECDSA adapter uses the protocol's secp256k1 proof verifier at `0x81a1`, with `v || r || s` and `v` equal to
-0 or 1. The leanSPHINCS adapter uses `keccak256(pkSeed || pkRoot)` as its claim key. Its proof is the 36-byte
-public key followed by the 5,646-byte signature. The default adapter targets the draft native proof
-verifier at `0x81a3`.
+The following byte strings are the resolved claims followed by their proofs. ECDSA uses a left-padded
+address and recovery ID 0 or 1. The leanSPHINCS claim carries the full 36-byte public key.
+
+```text
+0x81a1   0x2020 || leftpad32(owner) || digest || v || r || s
+0x81a3   0x2420 || pkSeed || pkRoot || digest || signature (5,646 bytes)
+```
 
 To rotate keys on either wallet, supply claims from every current and proposed signer, then call
 `setSigners(next)` in a `SENDER` frame targeting the account itself.
@@ -495,6 +513,8 @@ indices in opposite orders on two modeled chains. It also covers PQ-only install
 verifier, typed relay signatures, destination checks and rollback.
 [ERC-4337](test/Updates.t.sol) and [Frames](test/frame/Updates.t.sol) update tests cover atomic rotation,
 nonce continuity and migration failure for proxies and delegated EOAs.
+[ERC-1271 tests](test/ERC1271.t.sol) reuse a hybrid signature inline and in native claims, and
+exercise the deployed helper on an EVM without Frames.
 
 [`test/frame`](test/frame) models the Frame instructions, proof verification, approvals and delegated execution.
 It separately checks the generated instruction helper and contract proof verifier. The model supplies the

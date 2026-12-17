@@ -10,15 +10,16 @@ import {Setup} from "../utils/Setup.sol";
 contract LeanSphincsProofTest is Setup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
-    uint256 constant INPUT = 64 + 36 + 5646;
+    uint256 constant CLAIM = 2 + 36 + 32;
+    uint256 constant INPUT = CLAIM + LEAN_SPHINCS_SIGNATURE;
 
-    /// The input of the verifier: key || msg || proof, the proof being the public key then the signature.
+    /// The claim contains the full public key. Only the signature follows the claim.
     function _input(bytes memory publicKey, bytes32 message, bytes memory signature)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encodePacked(keccak256(publicKey), message, publicKey, signature);
+        return abi.encodePacked(hex"2420", publicKey, message, signature);
     }
 
     /// The call of a PROOF frame: the claim holds if the call succeeds.
@@ -37,12 +38,12 @@ contract LeanSphincsProofTest is Setup {
         assertEq(input.length, INPUT);
         assertTrue(_holds(input));
 
-        // one bit of the input: of the key, of the message, of the public key, of the signature
+        // Corrupt the two length bytes, the public key, the message and the signature.
         for (uint256 at = 0; at < INPUT; at += 37) {
             assertFalse(_holds(_flipped(input, at, at % 8)), "a bit");
         }
-        for (uint256 at = 0; at < 100; at++) {
-            assertFalse(_holds(_flipped(input, at, 7 - at % 8)), "a bit of the key, the message or the public key");
+        for (uint256 at = 0; at < CLAIM; at++) {
+            assertFalse(_holds(_flipped(input, at, 7 - at % 8)), "a bit of the claim");
         }
         assertFalse(_holds(_flipped(input, INPUT - 1, 0)), "the last bit");
 
@@ -56,9 +57,12 @@ contract LeanSphincsProofTest is Setup {
         assertFalse(_holds(""), "nothing");
         assertFalse(_holds(new bytes(INPUT)), "zeros");
 
-        // the public key is the one whose hash is the key: not another, not the same with its halves swapped
+        assertFalse(_holds(abi.encodePacked(hex"2321", publicKey, message, signature)), "wrong key and message lengths");
+        assertFalse(
+            _holds(abi.encodePacked(keccak256(publicKey), message, publicKey, signature)), "old key hash format"
+        );
+        assertFalse(_holds(_input(new bytes(36), message, signature)), "zero key");
         bytes memory other = _publicKey(_key("mallory"));
-        assertFalse(_holds(abi.encodePacked(keccak256(publicKey), message, other, signature)), "another public key");
         assertFalse(_holds(_input(other, message, signature)), "another key");
         bytes memory swapped = abi.encodePacked(key.pkRoot, key.pkSeed);
         assertFalse(_holds(_input(swapped, message, signature)), "root || seed");
@@ -83,7 +87,7 @@ contract LeanSphincsProofTest is Setup {
             bytes memory input = _input(publicKey, message, signature);
             assertTrue(_holds(input));
             emit log_named_uint("LeanSphincsProof: gas of the call", vm.lastCallGas().gasTotalUsed);
-            assertFalse(_holds(_flipped(input, 100 + 777 * (i + 1), 3)));
+            assertFalse(_holds(_flipped(input, CLAIM + 777 * (i + 1), 3)));
         }
     }
 
@@ -123,7 +127,7 @@ contract LeanSphincsProofTest is Setup {
     /// data of a PUSH.
     function test_theCodeKeepsToThePureContext() public view {
         bytes memory code = leanSphincsProof.code;
-        assertEq(code.length, 5555, "the size of the runtime code");
+        assertEq(code.length, 5553, "the size of the runtime code");
         uint256[256] memory count;
         for (uint256 i = 0; i < code.length; i++) {
             uint8 op = uint8(code[i]);

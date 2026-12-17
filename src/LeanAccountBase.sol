@@ -4,13 +4,13 @@ pragma solidity ^0.8.28;
 import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
 import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
 import {SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
 import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {FrameCode} from "./libraries/FrameCode.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
-import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
 
 /// Shared Frames and message validation, signer rotation, delegated EOA setup and migration.
 abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, IERC1271, TokenCallbackHandler {
@@ -28,14 +28,14 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
 
     struct Claim {
         address verifier;
-        bytes32 key;
+        bytes key;
     }
 
     address public immutable frameHelper;
 
     error NotFrameEntryPoint();
     error FrameInstructionFailed();
-    error MissingClaim(uint256 signer, address frameVerifier, bytes32 key);
+    error MissingClaim(uint256 signer, address frameVerifier, bytes32 keyHash);
     error NothingToApprove();
     error UpdateFailed();
 
@@ -44,18 +44,31 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         frameHelper = frameHelper_;
     }
 
-    /// @notice Digest every signer signs for an ERC-1271 application hash at this account.
+    /// @notice EIP-712 digest to sign for the application's original ERC-1271 hash.
     /// @dev A rotation or migration invalidates outstanding messages. Any caller may verify them.
     function messageHash(bytes32 hash) public view returns (bytes32) {
-        return
-            _typedDataHash(address(this), keccak256(abi.encode(MESSAGE_TYPEHASH, IMPLEMENTATION, updateNonce(), hash)));
+        bytes32 message = keccak256(abi.encode(MESSAGE_TYPEHASH, IMPLEMENTATION, updateNonce(), hash));
+        return _typedDataHash(address(this), message);
     }
 
-    /// @notice Verify inline ERC-7913 proofs in signer order, including in an ordinary eth_call.
+    /// @notice Verify inline ERC-7913 proofs, or exactly 0x01 for native claims over the same digest.
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        if (signature.length == 1 && signature[0] == 0x01) {
+            try this.validateMessageClaims(hash) returns (bytes4 result) {
+                return result;
+            } catch {
+                return 0xffffffff;
+            }
+        }
         return SignerValidation.validate(_signers(), signature, messageHash(hash)) == 0
             ? IERC1271.isValidSignature.selector
             : bytes4(0xffffffff);
+    }
+
+    /// @dev The static self-call lets ERC-1271 catch unsupported adapters, duplicate claims and missing proofs.
+    function validateMessageClaims(bytes32 hash) external view onlySelf returns (bytes4) {
+        _requireClaims(_signers(), messageHash(hash));
+        return IERC1271.isValidSignature.selector;
     }
 
     function _typedDataHash(address account, bytes32 message) internal view returns (bytes32) {
@@ -86,7 +99,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
 
     /// @notice Call the implementation directly at the start of an atomic application batch.
     ///         Skip that batch if the preceding account update failed, even after changing wallets.
-    function requireUpdateSuccess() external {
+    function requireUpdateSuccess() external view {
         uint256 previous = _txParam(TXPARAM_CURRENT_FRAME_INDEX) - 1;
         require(
             _frameParam(previous, FRAMEPARAM_RESOLVED_TARGET) == uint160(msg.sender)
@@ -124,10 +137,11 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     function frameClaim(IVerifier verifier, bytes memory key)
         public
         view
-        returns (address frameVerifier, bytes32 frameKey)
+        returns (address frameVerifier, bytes memory frameKey)
     {
         (bool ok, bytes memory answer) = address(verifier).staticcall(abi.encodeCall(IFrameVerifier.frameClaim, (key)));
-        if (ok && answer.length == 64) return abi.decode(answer, (address, bytes32));
+        // A 32–64 byte key takes one or two data words after the address, offset and length.
+        if (ok && (answer.length == 128 || answer.length == 160)) return abi.decode(answer, (address, bytes));
     }
 
     function _setInitialSigners(Signer[] memory list) internal {
@@ -141,14 +155,18 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         claims = new Claim[](list.length);
         for (uint256 i; i < list.length; ++i) {
             Signer memory signer = list[i];
-            (address verifier, bytes32 key) = _checkKey(signer.verifier, signer.key);
+            (address verifier, bytes memory key) = _checkKey(signer.verifier, signer.key);
             bytes32 keyHash = keccak256(signer.key);
+            bytes32 frameKeyHash = keccak256(key);
             for (uint256 j; j < i; ++j) {
                 require(
                     address(signer.verifier) != address(list[j].verifier) || keyHash != keccak256(list[j].key),
                     DuplicateSigner(signer.verifier, signer.key)
                 );
-                require(verifier != claims[j].verifier || key != claims[j].key, DuplicateFrameClaim(verifier, key));
+                require(
+                    verifier != claims[j].verifier || frameKeyHash != keccak256(claims[j].key),
+                    DuplicateFrameClaim(verifier, frameKeyHash)
+                );
             }
             claims[i] = Claim(verifier, key);
         }
@@ -158,11 +176,15 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         internal
         view
         virtual
-        returns (address frameVerifier, bytes32 frameKey)
+        returns (address frameVerifier, bytes memory frameKey)
     {
         require(address(verifier).code.length != 0, NotAVerifier(verifier));
         (frameVerifier, frameKey) = frameClaim(verifier, key);
-        require(frameVerifier != address(0) && frameKey != bytes32(0), InvalidKey(verifier, key));
+        require(
+            frameVerifier != address(0) && frameKey.length >= 32 && frameKey.length <= 64
+                && keccak256(frameKey) != keccak256(new bytes(frameKey.length)),
+            InvalidKey(verifier, key)
+        );
     }
 
     function _setFrameSigners(Signer[] memory list, bytes32 sigHash) internal {
@@ -170,33 +192,38 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         _replaceSigners(list);
     }
 
-    function _requireCurrentClaims() internal returns (bytes32 sigHash) {
+    function _requireCurrentClaims() internal view returns (bytes32 sigHash) {
         sigHash = _sigHash();
         _requireClaims(_signers(), sigHash);
     }
 
-    function _requireClaims(Signer[] memory list, bytes32 sigHash) internal {
+    function _requireClaims(Signer[] memory list, bytes32 digest) internal view {
         Claim[] memory claims = _checkSigners(list);
         for (uint256 i; i < claims.length; ++i) {
             Claim memory claim = claims[i];
-            require(_hasClaim(claim.verifier, claim.key, sigHash), MissingClaim(i, claim.verifier, claim.key));
+            require(_hasClaim(claim, digest), MissingClaim(i, claim.verifier, keccak256(claim.key)));
         }
     }
 
-    function _txParam(uint256 param) private returns (uint256) {
+    function _txParam(uint256 param) private view returns (uint256) {
         return uint256(_instruction(abi.encodePacked(uint8(1), param)));
     }
 
-    function _frameParam(uint256 index, uint256 param) private returns (uint256) {
+    function _frameParam(uint256 index, uint256 param) private view returns (uint256) {
         return uint256(_instruction(abi.encodePacked(uint8(2), param, index)));
     }
 
-    function _sigHash() internal returns (bytes32) {
+    function _sigHash() internal view returns (bytes32) {
         return bytes32(_txParam(TXPARAM_SIG_HASH));
     }
 
-    function _hasClaim(address verifier, bytes32 key, bytes32 message) private returns (bool) {
-        return _instruction(abi.encodePacked(uint8(3), uint256(uint160(verifier)), key, message)) == bytes32(uint256(1));
+    function _hasClaim(Claim memory claim, bytes32 digest) private view returns (bool) {
+        // HASCLAIM compares the entire resolved claim, including both length bytes.
+        // forge-lint: disable-next-line(unsafe-typecast): _checkKey limits the key to 64 bytes.
+        uint8 keyLength = uint8(claim.key.length);
+        bytes memory input =
+            abi.encodePacked(uint8(3), uint256(uint160(claim.verifier)), keyLength, uint8(32), claim.key, digest);
+        return _instruction(input) == bytes32(uint256(1));
     }
 
     function _approve(uint256 scope) internal virtual {
@@ -220,8 +247,9 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         _terminalInstruction(abi.encodePacked(uint8(5), uint256(uint160(delegate))));
     }
 
-    function _instruction(bytes memory input) internal virtual returns (bytes32) {
-        (bool ok, bytes memory output) = frameHelper.delegatecall(input);
+    /// @dev Frame reads halt exceptionally outside Frames. Bound the loss to the helper's gas allowance.
+    function _instruction(bytes memory input) internal view virtual returns (bytes32) {
+        (bool ok, bytes memory output) = frameHelper.staticcall{gas: 12_000}(input);
         require(ok && output.length == 32, FrameInstructionFailed());
         return abi.decode(output, (bytes32));
     }

@@ -21,7 +21,7 @@ abstract contract FrameSetup is Setup {
     /// LeanAccountWith4337, with its instructions answered by the model.
     LeanAccountWith4337Harness frameCode;
     bytes aliceBytes;
-    bytes32 aliceWord;
+    bytes32 aliceFrameKeyHash;
 
     function setUp() public virtual override {
         super.setUp();
@@ -30,7 +30,7 @@ abstract contract FrameSetup is Setup {
         vm.etch(SECP256K1_VERIFIER, address(new Secp256k1VerifierModel()).code);
         frameCode = new LeanAccountWith4337Harness(entryPoint, frameHelper, model);
         aliceBytes = abi.encodePacked(alice);
-        aliceWord = bytes32(uint256(uint160(alice)));
+        aliceFrameKeyHash = keccak256(abi.encode(alice));
     }
 
     /// Use an actual 7702 designation for the EOA. Only the Frames and 7851 instructions are modeled.
@@ -45,8 +45,8 @@ abstract contract FrameSetup is Setup {
         _proveLeanSphincs(key, 0, sigHash);
     }
 
-    function _missing(uint256 signer, address verifier, bytes32 key) internal pure returns (bytes memory) {
-        return abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, signer, verifier, key);
+    function _missing(uint256 signer, address verifier, bytes32 keyHash) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(LeanAccountBase.MissingClaim.selector, signer, verifier, keyHash);
     }
 
     /// A new frame transaction of `sender`, and its signature hash.
@@ -59,18 +59,12 @@ abstract contract FrameSetup is Setup {
     /// v || r || s with v the recovery id. A zero message stands for the signature hash.
     function _proveEcdsa(uint256 privateKey, bytes32 message, bytes32 hash) internal {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, hash);
-        model.proofFrame(
-            SECP256K1_VERIFIER, bytes32(uint256(uint160(vm.addr(privateKey)))), message, abi.encodePacked(v - 27, r, s)
-        );
+        model.proofFrame(SECP256K1_VERIFIER, abi.encode(vm.addr(privateKey)), message, abi.encodePacked(v - 27, r, s));
     }
 
-    /// The PROOF frame of a leanSphincs signature of `hash`: the proof verifier, the hash of the public key, and
-    /// the public key then the signature.
+    /// The leanSPHINCS claim carries the full 36-byte public key. The proof is the signature alone.
     function _proveLeanSphincs(LeanSphincsSigner.Key memory key, bytes32 message, bytes32 hash) internal {
-        bytes memory publicKey = _publicKey(key);
-        model.proofFrame(
-            leanSphincsProof, keccak256(publicKey), message, abi.encodePacked(publicKey, key.sign(hash, 0))
-        );
+        model.proofFrame(leanSphincsProof, _publicKey(key), message, key.sign(hash, 0));
     }
 
     /// The VERIFY frame of `account`, with these flags.
