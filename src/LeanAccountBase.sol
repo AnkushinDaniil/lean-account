@@ -2,15 +2,22 @@
 pragma solidity ^0.8.28;
 
 import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
 import {SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
 import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {FrameCode} from "./libraries/FrameCode.sol";
+import {SignerValidation} from "./libraries/SignerValidation.sol";
 import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
 
-/// Shared Frames validation, signer rotation, delegated EOA setup and migration.
-abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, TokenCallbackHandler {
+/// Shared Frames and message validation, signer rotation, delegated EOA setup and migration.
+abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, IERC1271, TokenCallbackHandler {
+    bytes32 internal constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    bytes32 private constant MESSAGE_TYPEHASH = keccak256("AccountMessage(bytes32 hash)");
+
     address internal constant FRAME_ENTRY_POINT = address(0xaa);
     uint256 private constant TXPARAM_SIG_HASH = 0x08;
     uint256 private constant TXPARAM_CURRENT_FRAME_INDEX = 0x0a;
@@ -34,6 +41,25 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     constructor(address frameHelper_) {
         require(frameHelper_.codehash == keccak256(FrameCode.FRAME_HELPER_RUNTIME), FrameInstructionFailed());
         frameHelper = frameHelper_;
+    }
+
+    /// @notice Digest every signer signs for an ERC-1271 application hash at this account.
+    /// @dev The digest binds the account and chain. Validation always uses the current signers.
+    function messageHash(bytes32 hash) public view returns (bytes32) {
+        return _typedDataHash(address(this), keccak256(abi.encode(MESSAGE_TYPEHASH, hash)));
+    }
+
+    /// @notice Verify inline ERC-7913 proofs in signer order, including in an ordinary eth_call.
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        return SignerValidation.validate(_signers(), signature, messageHash(hash)) == 0
+            ? IERC1271.isValidSignature.selector
+            : bytes4(0xffffffff);
+    }
+
+    function _typedDataHash(address account, bytes32 message) internal view returns (bytes32) {
+        bytes32 domain =
+            keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("LeanAccount"), keccak256("1"), block.chainid, account));
+        return MessageHashUtils.toTypedDataHash(domain, message);
     }
 
     /// @notice In the same atomic batch as EOA delegation, prove each incoming key in a self-call.

@@ -13,8 +13,6 @@ import {SignerValidation} from "./libraries/SignerValidation.sol";
 contract LeanAccount is LeanAccountBase {
     IUniversalAccountFactory private immutable FACTORY = IUniversalAccountFactory(msg.sender);
 
-    bytes32 private constant DOMAIN_TYPEHASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant MIGRATE_TYPEHASH =
         keccak256("Migrate(address bootloader,address implementation,bytes initData,uint256 deadline)");
 
