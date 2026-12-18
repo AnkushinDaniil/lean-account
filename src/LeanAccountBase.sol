@@ -12,8 +12,6 @@ import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {FrameCode} from "./libraries/FrameCode.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
 
-uint256 constant FRAME_HELPER_GAS = 12_000;
-
 /// Shared Frames and message validation, signer rotation, delegated EOA setup and migration.
 abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementation, IERC1271, TokenCallbackHandler {
     bytes32 internal constant DOMAIN_TYPEHASH =
@@ -247,9 +245,9 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         _terminalInstruction(abi.encodePacked(uint8(5), uint256(uint160(delegate))));
     }
 
-    /// @dev Frame reads halt exceptionally outside Frames. Bound the loss to the helper's gas allowance.
+    /// @dev Frame reads halt exceptionally outside Frames.
     function _instruction(bytes memory input) internal view virtual returns (bytes32) {
-        (bool ok, bytes memory output) = frameHelper.staticcall{gas: FRAME_HELPER_GAS}(input);
+        (bool ok, bytes memory output) = frameHelper.staticcall(input);
         require(ok && output.length == 32, FrameInstructionFailed());
         return abi.decode(output, (bytes32));
     }

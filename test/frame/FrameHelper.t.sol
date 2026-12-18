@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {FRAME_HELPER_GAS} from "../../src/LeanAccountBase.sol";
 import {FrameCode} from "../../src/libraries/FrameCode.sol";
 
 /// The code of yul/FrameHelper.yul, run instruction by instruction. Foundry's EVM has no EIP-8141, so the
@@ -16,8 +15,6 @@ contract FrameHelperTest is Test {
     uint256 constant HASCLAIM = 0xb4;
     uint256 constant APPROVE = 0xaa;
     uint256 constant SETSELFDELEGATE = 0xa7;
-    uint8 constant ADDMOD = 0x08;
-    uint256 constant ADDMOD_GAS = 8;
 
     struct Run {
         bool success; // the call returned or ended successfully
@@ -280,27 +277,5 @@ contract FrameHelperTest is Test {
             all += count[op];
         }
         assertEq(all, total, "an instruction that is not one of these");
-    }
-
-    /// HASCLAIM of the longest claim an account checks, a 64-byte key, with the gas of EIP-8141: 3 plus 3 per
-    /// word of the claim. ADDMOD, which also pops three words and pushes one, stands in for it on this EVM.
-    function test_hasClaimOfTheLongestKeyFitsTheHelperGas() public {
-        bytes memory code = FrameCode.FRAME_HELPER_RUNTIME;
-        uint256 at;
-        while (uint8(code[at]) != HASCLAIM) {
-            uint8 op = uint8(code[at]);
-            at += op >= 0x60 && op <= 0x7f ? op - 0x5e : 1;
-        }
-        code[at] = bytes1(ADDMOD);
-        address helper = makeAddr("helper");
-        vm.etch(helper, code);
-
-        bytes memory claim = abi.encodePacked(uint8(64), uint8(32), new bytes(64), keccak256("message"));
-        uint256 hasClaimGas = 3 + 3 * ((claim.length + 31) / 32);
-        (bool ok, bytes memory output) = helper.staticcall{gas: FRAME_HELPER_GAS - hasClaimGas + ADDMOD_GAS}(
-            abi.encodePacked(hex"03", uint256(uint160(address(0x81a1))), claim)
-        );
-        assertTrue(ok);
-        assertEq(output.length, 32);
     }
 }
